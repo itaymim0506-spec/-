@@ -36,6 +36,7 @@ const DISCORD_TOKEN = String(process.env.DISCORD_TOKEN || "")
 const { CLIENT_ID } = process.env;
 
 const { getGuildConfig, setGuildConfig } = require("./config-store");
+const { botText, localizedDefault } = require("./bot-locale");
 const { getActiveGiveaways, getGiveaway, setGiveaway, updateGiveaway } = require("./giveaway-store");
 const { isPremiumGuild, readPremiumGuildIds } = require("./premium-store");
 const { buildSlashCommands } = require("./slash-commands");
@@ -121,6 +122,10 @@ function isFeatureEnabled(guildId, featureName) {
   return features?.[featureName] !== false;
 }
 
+function bt(guildId, english, hebrew) {
+  return botText(guildId, english, hebrew);
+}
+
 function normalizeModerationText(value) {
   return String(value || "").toLowerCase();
 }
@@ -149,10 +154,14 @@ async function handleModeration(message) {
   const blockedWord = getBlockedWord(message.content, blockedWords);
   if (blockedWord) {
     await message.delete().catch(console.error);
-    await message.channel.send(`${message.author}, ${config.blockedWordsMessage || "The message was deleted because it contains a blocked word."}`)
+    const warning = localizedDefault(message.guild.id, config.blockedWordsMessage,
+      "The message was deleted because it contains a blocked word.", "ההודעה נמחקה כי היא כוללת מילה אסורה.");
+    await message.channel.send(`${message.author}, ${warning}`)
       .then((warning) => setTimeout(() => warning.delete().catch(() => {}), 5000))
       .catch(console.error);
-    await sendModerationLog(message.guild, config, `נמחקה הודעה עם מילה אסורה מאת ${message.author} בחדר ${message.channel}. מילה: \`${blockedWord}\``);
+    await sendModerationLog(message.guild, config, bt(message.guild.id,
+      `A message containing a blocked word from ${message.author} was deleted in ${message.channel}. Word: \`${blockedWord}\``,
+      `נמחקה הודעה עם מילה אסורה מאת ${message.author} בחדר ${message.channel}. מילה: \`${blockedWord}\``));
     return true;
   }
 
@@ -166,10 +175,14 @@ async function handleModeration(message) {
 
   if (recentMessages.length > maxMessages) {
     await message.delete().catch(console.error);
-    await message.channel.send(`${message.author}, ${config.antiSpamMessage || "Please do not spam."}`)
+    const warning = localizedDefault(message.guild.id, config.antiSpamMessage,
+      "Please do not spam.", "נא לא להספים.");
+    await message.channel.send(`${message.author}, ${warning}`)
       .then((warning) => setTimeout(() => warning.delete().catch(() => {}), 5000))
       .catch(console.error);
-    await sendModerationLog(message.guild, config, `נמחקה הודעת ספאם מאת ${message.author} בחדר ${message.channel}. ${recentMessages.length} הודעות בתוך ${Math.round(windowMs / 1000)} שניות.`);
+    await sendModerationLog(message.guild, config, bt(message.guild.id,
+      `A spam message from ${message.author} was deleted in ${message.channel}. ${recentMessages.length} messages in ${Math.round(windowMs / 1000)} seconds.`,
+      `נמחקה הודעת ספאם מאת ${message.author} בחדר ${message.channel}. ${recentMessages.length} הודעות בתוך ${Math.round(windowMs / 1000)} שניות.`));
     return true;
   }
 
@@ -195,7 +208,7 @@ async function getOrCreateTicketCategory(guild, configuredCategoryId) {
   if (validCategoryId) return validCategoryId;
 
   const existingCategory = guild.channels.cache.find((channel) => (
-    channel.type === ChannelType.GuildCategory && channel.name.toLowerCase() === "tickets"
+    channel.type === ChannelType.GuildCategory && ["tickets", "טיקטים"].includes(channel.name.toLowerCase())
   ));
   if (existingCategory) {
     setGuildConfig(guild.id, { ticketCategoryId: existingCategory.id });
@@ -203,7 +216,7 @@ async function getOrCreateTicketCategory(guild, configuredCategoryId) {
   }
 
   const category = await guild.channels.create({
-    name: "Tickets",
+    name: botText(guild.id, "Tickets", "טיקטים"),
     type: ChannelType.GuildCategory,
   });
 
@@ -296,13 +309,13 @@ async function sendTicketTranscript(channel, closedByLabel = "Unknown") {
 
   const messages = await fetchAllMessages(channel);
   const transcript = [
-    `Transcript for #${channel.name}`,
-    `Guild: ${channel.guild.name} (${channel.guild.id})`,
-    `Channel: ${channel.name} (${channel.id})`,
-    `Ticket owner: ${ticketOwnerId}`,
-    `Closed by: ${closedByLabel}`,
-    `Created at: ${channel.createdAt?.toISOString() || "unknown"}`,
-    `Closed at: ${new Date().toISOString()}`,
+    `${bt(channel.guild.id, "Transcript", "תמליל")} #${channel.name}`,
+    `${bt(channel.guild.id, "Guild", "שרת")}: ${channel.guild.name} (${channel.guild.id})`,
+    `${bt(channel.guild.id, "Channel", "חדר")}: ${channel.name} (${channel.id})`,
+    `${bt(channel.guild.id, "Ticket owner", "פותח הטיקט")}: ${ticketOwnerId}`,
+    `${bt(channel.guild.id, "Closed by", "נסגר על ידי")}: ${closedByLabel}`,
+    `${bt(channel.guild.id, "Created at", "נוצר בתאריך")}: ${channel.createdAt?.toISOString() || "unknown"}`,
+    `${bt(channel.guild.id, "Closed at", "נסגר בתאריך")}: ${new Date().toISOString()}`,
     "",
     ...messages.map(messageToTranscriptLine),
     "",
@@ -312,7 +325,9 @@ async function sendTicketTranscript(channel, closedByLabel = "Unknown") {
   const safeName = channel.name.replace(/[^a-z0-9-]/gi, "-").slice(0, 60) || "ticket";
 
   await transcriptChannel.send({
-    content: `Transcript לטיקט ${channel.name} | נפתח על ידי <@${ticketOwnerId}> | נסגר על ידי ${closedByLabel}`,
+    content: bt(channel.guild.id,
+      `Ticket transcript for ${channel.name} | Opened by <@${ticketOwnerId}> | Closed by ${closedByLabel}`,
+      `תמליל הטיקט ${channel.name} | נפתח על ידי <@${ticketOwnerId}> | נסגר על ידי ${closedByLabel}`),
     files: [{ attachment: buffer, name: `${safeName}-transcript.txt` }],
   }).catch(console.error);
 }
@@ -323,7 +338,7 @@ async function scheduleChannelClose(channel, reason) {
 
   const isTicketChannel = Boolean(getTicketOwnerId(channel));
   if (isTicketChannel) {
-    await sendTicketTranscript(channel, "סגירה אוטומטית").catch(console.error);
+    await sendTicketTranscript(channel, bt(channel.guild.id, "automatic closure", "סגירה אוטומטית")).catch(console.error);
   }
   await channel.send(reason).catch(console.error);
   setTimeout(() => {
@@ -349,10 +364,10 @@ function getTicketTypes(guildId) {
     ? config.ticketTypes
     : [{
       id: "general",
-      buttonLabel: config.ticketButtonLabel || "פתח טיקט",
+      buttonLabel: config.ticketButtonLabel || bt(guildId, "Open ticket", "פתח טיקט"),
       channelPrefix: config.ticketChannelPrefix || "ticket",
-      embedTitle: config.ticketEmbedTitle || "New ticket",
-      intro: config.ticketIntro || "Write what you need help with. Staff will respond as soon as possible.",
+      embedTitle: config.ticketEmbedTitle || bt(guildId, "New ticket", "טיקט חדש"),
+      intro: config.ticketIntro || bt(guildId, "Write what you need help with. Staff will respond as soon as possible.", "כתוב כאן במה אתה צריך עזרה. הצוות יענה לך בהקדם."),
     }];
 
   const visibleTicketTypes = isPremiumGuild(guildId)
@@ -365,10 +380,10 @@ function getTicketTypes(guildId) {
       return {
         id,
         buttonId: `open_ticket_${id}`,
-        buttonLabel: ticketType.buttonLabel || `טיקט ${index + 1}`,
+        buttonLabel: localizedDefault(guildId, ticketType.buttonLabel, "Open ticket", `טיקט ${index + 1}`),
         channelPrefix: slug(ticketType.channelPrefix || ticketType.buttonLabel || id, "ticket"),
-        embedTitle: ticketType.embedTitle || ticketType.buttonLabel || "New ticket",
-        intro: ticketType.intro || "Write what you need help with. Staff will respond as soon as possible.",
+        embedTitle: localizedDefault(guildId, ticketType.embedTitle || ticketType.buttonLabel, "New ticket", "טיקט חדש"),
+        intro: localizedDefault(guildId, ticketType.intro, "Write what you need help with. Staff will respond as soon as possible.", "כתוב כאן במה אתה צריך עזרה. הצוות יענה לך בהקדם."),
         buttonStyle: ticketType.buttonStyle || "primary",
       };
     });
@@ -426,19 +441,20 @@ function pickWinners(participants, winnerCount) {
 }
 
 function buildGiveawayMessage(giveaway) {
+  const guildId = giveaway.guildId;
   const ended = Boolean(giveaway.ended);
   const winnersText = giveaway.winnerIds?.length
     ? giveaway.winnerIds.map((userId) => `<@${userId}>`).join(", ")
-    : "עדיין אין";
+    : bt(guildId, "None yet", "עדיין אין");
 
   const embed = new EmbedBuilder()
     .setColor(ended ? 0x2ecc71 : 0xf1c40f)
     .setTitle(`🎉 ${giveaway.prize}`)
-    .setDescription(giveaway.description || "Click the button to join the giveaway.")
+    .setDescription(localizedDefault(guildId, giveaway.description, "Click the button to join the giveaway.", "לחצו על הכפתור כדי להשתתף בהגרלה."))
     .addFields(
-      { name: "זוכים", value: String(giveaway.winnerCount || 1), inline: true },
-      { name: "משתתפים", value: String(giveaway.participants?.length || 0), inline: true },
-      { name: ended ? "זוכים שנבחרו" : "נגמר", value: ended ? winnersText : formatTimestamp(giveaway.endAt), inline: false },
+      { name: bt(guildId, "Winners", "זוכים"), value: String(giveaway.winnerCount || 1), inline: true },
+      { name: bt(guildId, "Participants", "משתתפים"), value: String(giveaway.participants?.length || 0), inline: true },
+      { name: ended ? bt(guildId, "Selected winners", "זוכים שנבחרו") : bt(guildId, "Ends", "מסתיימת"), value: ended ? winnersText : formatTimestamp(giveaway.endAt), inline: false },
     )
     .setTimestamp();
 
@@ -447,7 +463,7 @@ function buildGiveawayMessage(giveaway) {
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`${GIVEAWAY_JOIN_PREFIX}${giveaway.id}`)
-      .setLabel(ended ? "ההגרלה נגמרה" : "השתתף בהגרלה")
+      .setLabel(ended ? bt(guildId, "Giveaway ended", "ההגרלה הסתיימה") : bt(guildId, "Join giveaway", "השתתף בהגרלה"))
       .setStyle(ended ? ButtonStyle.Secondary : ButtonStyle.Success)
       .setDisabled(ended),
   );
@@ -477,9 +493,13 @@ async function finishGiveaway(giveaway) {
   }
 
   if (winners.length) {
-    await channel.send(`🎉 ההגרלה על **${giveaway.prize}** נגמרה! הזוכים: ${winners.map((userId) => `<@${userId}>`).join(", ")}`).catch(console.error);
+    await channel.send(bt(giveaway.guildId,
+      `🎉 The **${giveaway.prize}** giveaway has ended! Winners: ${winners.map((userId) => `<@${userId}>`).join(", ")}`,
+      `🎉 ההגרלה על **${giveaway.prize}** הסתיימה! הזוכים: ${winners.map((userId) => `<@${userId}>`).join(", ")}`)).catch(console.error);
   } else {
-    await channel.send(`ההגרלה על **${giveaway.prize}** נגמרה, אבל לא היו משתתפים.`).catch(console.error);
+    await channel.send(bt(giveaway.guildId,
+      `The **${giveaway.prize}** giveaway ended with no participants.`,
+      `ההגרלה על **${giveaway.prize}** הסתיימה, אבל לא היו משתתפים.`)).catch(console.error);
   }
 }
 
@@ -511,7 +531,7 @@ function getMusicQueue(guildId) {
 
     player.on("error", (error) => {
       console.error("Music player error:", error);
-      queue.textChannel?.send("הייתה שגיאה בניגון השיר, מדלג לשיר הבא.").catch(console.error);
+      queue.textChannel?.send(bt(guildId, "There was an error playing this song. Skipping to the next one.", "הייתה שגיאה בניגון השיר, מדלג לשיר הבא.")).catch(console.error);
       queue.current = null;
       playNextSong(guildId).catch(console.error);
     });
@@ -552,13 +572,13 @@ async function playNextSong(guildId) {
   queue.player.play(resource);
   queue.connection?.subscribe(queue.player);
 
-  await queue.textChannel?.send(`מנגן עכשיו: **${nextSong.title}**`).catch(console.error);
+  await queue.textChannel?.send(bt(guildId, `Now playing: **${nextSong.title}**`, `מנגן עכשיו: **${nextSong.title}**`)).catch(console.error);
 }
 
 async function ensureMusicConnection(interaction, queue) {
   const voiceChannel = interaction.member?.voice?.channel;
   if (!voiceChannel) {
-    await interaction.editReply("אתה צריך להיות בחדר קול כדי להשתמש במוזיקה.");
+    await interaction.editReply(bt(interaction.guild.id, "Join a voice channel to use music.", "צריך להיכנס לחדר קול כדי להשתמש במוזיקה."));
     return null;
   }
 
@@ -590,7 +610,7 @@ async function ensureMusicConnection(interaction, queue) {
 
 async function handleMusicCommand(interaction) {
   if (!isFeatureEnabled(interaction.guild.id, "music")) {
-    await interaction.reply({ content: "מערכת המוזיקה כבויה בשרת הזה.", flags: 64 });
+    await interaction.reply({ content: bt(interaction.guild.id, "Music is disabled on this server.", "מערכת המוזיקה כבויה בשרת הזה."), flags: 64 });
     return;
   }
 
@@ -609,35 +629,38 @@ async function handleMusicCommand(interaction) {
     });
 
     if (!song) {
-      await interaction.editReply("לא הצלחתי לקרוא את הקישור הזה.");
+      await interaction.editReply(bt(interaction.guild.id, "I couldn't read that link.", "לא הצלחתי לקרוא את הקישור הזה."));
       return;
     }
 
     queue.songs.push(song);
     if (!queue.current && queue.player.state.status !== AudioPlayerStatus.Playing) {
       await playNextSong(interaction.guild.id);
-      await interaction.editReply(`התחלתי לנגן: **${song.title}**`);
+      await interaction.editReply(bt(interaction.guild.id, `Now playing: **${song.title}**`, `התחלתי לנגן: **${song.title}**`));
     } else {
-      await interaction.editReply(`הוספתי לתור: **${song.title}**`);
+      await interaction.editReply(bt(interaction.guild.id, `Added to the queue: **${song.title}**`, `הוספתי לתור: **${song.title}**`));
     }
     return;
   }
 
   if (subcommand === "queue") {
-    const current = queue.current ? `עכשיו: **${queue.current.title}**` : "לא מתנגן כלום כרגע.";
-    const songs = queue.songs.slice(0, 10).map((song, index) => `${index + 1}. ${song.title}`).join("\n") || "התור ריק.";
+    const current = queue.current
+      ? bt(interaction.guild.id, `Now playing: **${queue.current.title}**`, `עכשיו: **${queue.current.title}**`)
+      : bt(interaction.guild.id, "Nothing is playing right now.", "לא מתנגן כלום כרגע.");
+    const songs = queue.songs.slice(0, 10).map((song, index) => `${index + 1}. ${song.title}`).join("\n")
+      || bt(interaction.guild.id, "The queue is empty.", "התור ריק.");
     await interaction.reply({ content: `${current}\n\n${songs}`, flags: 64 });
     return;
   }
 
   if (subcommand === "skip") {
     if (!queue.current) {
-      await interaction.reply({ content: "אין שיר לדלג עליו.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "There is no song to skip.", "אין שיר לדלג עליו."), flags: 64 });
       return;
     }
 
     queue.player.stop(true);
-    await interaction.reply("דילגתי לשיר הבא.");
+    await interaction.reply(bt(interaction.guild.id, "Skipped to the next song.", "דילגתי לשיר הבא."));
     return;
   }
 
@@ -645,7 +668,7 @@ async function handleMusicCommand(interaction) {
     queue.songs = [];
     queue.current = null;
     queue.player.stop(true);
-    await interaction.reply("עצרתי את המוזיקה וניקיתי את התור.");
+    await interaction.reply(bt(interaction.guild.id, "Stopped playback and cleared the queue.", "עצרתי את המוזיקה וניקיתי את התור."));
     return;
   }
 
@@ -656,26 +679,27 @@ async function handleMusicCommand(interaction) {
     const connection = queue.connection || getVoiceConnection(interaction.guild.id);
     connection?.destroy();
     musicQueues.delete(interaction.guild.id);
-    await interaction.reply("יצאתי מחדר הקול.");
+    await interaction.reply(bt(interaction.guild.id, "Left the voice channel.", "יצאתי מחדר הקול."));
   }
 }
 
 function buildHelpRequest(member, textChannel, voiceChannel) {
+  const guildId = member.guild.id;
   const embed = new EmbedBuilder()
     .setColor(0xf17100)
-    .setTitle("צריך עזרה")
-    .setDescription(`${member} צריך עזרה בשיחה ${voiceChannel}.`)
+    .setTitle(bt(guildId, "Help needed", "צריך עזרה"))
+    .setDescription(bt(guildId, `${member} needs help in ${voiceChannel}.`, `${member} צריך עזרה בשיחה ${voiceChannel}.`))
     .addFields(
-      { name: "סטטוס", value: "ממתין לצוות" },
-      { name: "שיחת קול", value: `${voiceChannel}` },
-      { name: "חדר בקשה", value: `${textChannel}` },
+      { name: bt(guildId, "Status", "סטטוס"), value: bt(guildId, "Waiting for staff", "ממתין לצוות") },
+      { name: bt(guildId, "Voice channel", "שיחת קול"), value: `${voiceChannel}` },
+      { name: bt(guildId, "Request channel", "חדר בקשה"), value: `${textChannel}` },
     )
     .setTimestamp();
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(HELP_CLAIM_BUTTON_ID)
-      .setLabel("לקחת טיפול")
+      .setLabel(bt(guildId, "Claim request", "לקחת טיפול"))
       .setStyle(ButtonStyle.Primary),
   );
 
@@ -693,8 +717,11 @@ function buildTicketPanelMessages(guildId) {
   return chunks.map((chunk, chunkIndex) => {
     const embed = new EmbedBuilder()
       .setColor(0x8b2cff)
-      .setTitle(chunks.length > 1 ? `${config.ticketPanelTitle || "פתיחת טיקטים"} ${chunkIndex + 1}` : (config.ticketPanelTitle || "פתיחת טיקטים"))
-      .setDescription(config.ticketPanelDescription || "Click the button to open a ticket for the staff.");
+      .setTitle(chunks.length > 1
+        ? `${localizedDefault(guildId, config.ticketPanelTitle, "Open tickets", "פתיחת טיקטים")} ${chunkIndex + 1}`
+        : localizedDefault(guildId, config.ticketPanelTitle, "Open tickets", "פתיחת טיקטים"))
+      .setDescription(localizedDefault(guildId, config.ticketPanelDescription,
+        "Click the button to open a ticket for the staff.", "לחצו על הכפתור כדי לפתוח טיקט לצוות."));
 
     const files = [];
     if (config.ticketPanelImageUrl) {
@@ -709,7 +736,7 @@ function buildTicketPanelMessages(guildId) {
       rows.push(new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId(TICKET_SELECT_MENU_ID)
-          .setPlaceholder("בחרו נושא לטיקט")
+          .setPlaceholder(bt(guildId, "Choose a ticket topic", "בחרו נושא לטיקט"))
           .addOptions(chunk.map((ticketType) => ({
             label: ticketType.buttonLabel.slice(0, 100),
             value: ticketType.id,
@@ -737,7 +764,7 @@ function buildTicketPanel(guildId) {
 function buildVerifyPanel(guildId) {
   const config = getGuildConfig(guildId);
   const components = [
-    { type: 10, content: config.verifyText || "Click the button to get verified" },
+    { type: 10, content: localizedDefault(guildId, config.verifyText, "Click the button to get verified", "לחצו על הכפתור כדי לקבל גישה לשרת") },
   ];
 
   if (config.verifyImageUrl || VERIFY_IMAGE_URL) {
@@ -750,7 +777,7 @@ function buildVerifyPanel(guildId) {
       {
         type: 2,
         custom_id: VERIFY_BUTTON_ID,
-        label: config.verifyButtonLabel || "Verify",
+        label: localizedDefault(guildId, config.verifyButtonLabel, "Verify", "אימות").slice(0, 80),
         style: 3,
       },
     ],
@@ -768,16 +795,18 @@ function buildVerifyPanel(guildId) {
   };
 }
 
-function buildTicketActionRow({ claimedBy } = {}) {
+function buildTicketActionRow({ claimedBy, guildId } = {}) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(TICKET_CLAIM_BUTTON_ID)
-      .setLabel(claimedBy ? `נלקח על ידי ${claimedBy}` : "לקחת טיקט")
+      .setLabel(claimedBy
+        ? bt(guildId, `Claimed by ${claimedBy}`, `נלקח על ידי ${claimedBy}`)
+        : bt(guildId, "Claim ticket", "לקחת טיקט"))
       .setStyle(claimedBy ? ButtonStyle.Success : ButtonStyle.Primary)
       .setDisabled(Boolean(claimedBy)),
     new ButtonBuilder()
       .setCustomId(TICKET_CLOSE_BUTTON_ID)
-      .setLabel("סגור טיקט")
+      .setLabel(bt(guildId, "Close ticket", "סגור טיקט"))
       .setStyle(ButtonStyle.Secondary),
   );
 }
@@ -786,8 +815,10 @@ function buildEditBattlePanel(guildId) {
   const config = getGuildConfig(guildId);
   const embed = new EmbedBuilder()
     .setColor(parseColor(config.privateChatPanelColor, 0x8b2cff))
-    .setTitle(String(config.privateChatPanelTitle || "Private Chat").slice(0, 256))
-    .setDescription(String(config.privateChatPanelDescription || "Click the button, choose the person you want to invite, and ask them to invite you back. A private room opens only when both users invite each other.").slice(0, 4096));
+    .setTitle(String(localizedDefault(guildId, config.privateChatPanelTitle, "Private Chat", "שיחה פרטית")).slice(0, 256))
+    .setDescription(String(localizedDefault(guildId, config.privateChatPanelDescription,
+      "Click the button, choose the person you want to invite, and ask them to invite you back. A private room opens only when both users invite each other.",
+      "לחצו על הכפתור, בחרו משתמש להזמנה והמתינו לאישור. לאחר האישור ייפתח חדר פרטי לשניכם.")).slice(0, 4096));
 
   const files = [];
   if (/^https?:\/\//i.test(config.privateChatPanelImageUrl || "")) {
@@ -800,15 +831,15 @@ function buildEditBattlePanel(guildId) {
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(EDIT_BATTLE_JOIN_BUTTON_ID)
-      .setLabel(String(config.privateChatButtonLabel || "Start Private Chat").slice(0, 80))
+      .setLabel(String(localizedDefault(guildId, config.privateChatButtonLabel, "Start Private Chat", "הזמן לשיחה פרטית")).slice(0, 80))
       .setStyle(getTicketButtonStyle(config.privateChatButtonStyle)),
     new ButtonBuilder()
       .setCustomId(RANDOM_PRIVATE_CHAT_BUTTON_ID)
-      .setLabel(String(config.privateChatRandomButtonLabel || "Random Private Chat").slice(0, 80))
+      .setLabel(String(localizedDefault(guildId, config.privateChatRandomButtonLabel, "Random Private Chat", "התאמה אקראית")).slice(0, 80))
       .setStyle(getTicketButtonStyle(config.privateChatRandomButtonStyle)),
     new ButtonBuilder()
       .setCustomId(PRIVATE_CHAT_INVITATIONS_BUTTON_ID)
-      .setLabel(String(config.privateChatInvitationsButtonLabel || "My Invitations").slice(0, 80))
+      .setLabel(String(localizedDefault(guildId, config.privateChatInvitationsButtonLabel, "My Invitations", "ההזמנות שלי")).slice(0, 80))
       .setStyle(ButtonStyle.Secondary),
   );
 
@@ -868,10 +899,14 @@ async function createPrivateChatChannel(guild, parentId, firstUserId, secondUser
 
   const embed = new EmbedBuilder()
     .setColor(0x8b2cff)
-    .setTitle(random ? "Random Private Chat" : "Private Chat Opened")
+    .setTitle(random ? bt(guild.id, "Random Private Chat", "שיחה פרטית אקראית") : bt(guild.id, "Private Chat Opened", "השיחה הפרטית נפתחה"))
     .setDescription(random
-      ? `<@${firstUserId}> ו־<@${secondUserId}> הותאמתם באופן אקראי. רק שניכם יכולים לראות ולכתוב בחדר הזה.\n\nכדי לסגור אותו אוטומטית, שניכם צריכים לכתוב \`!סיימתי\`.`
-      : `<@${firstUserId}> ו־<@${secondUserId}>, ההזמנה אושרה. רק שניכם יכולים לראות ולכתוב בחדר הזה.\n\nכדי לסגור אותו אוטומטית, שניכם צריכים לכתוב \`!סיימתי\`.`)
+      ? bt(guild.id,
+        `<@${firstUserId}> and <@${secondUserId}> were matched randomly. Only you two can see and write in this room.\n\nTo close it automatically, both users must type \`!done\`.`,
+        `<@${firstUserId}> ו־<@${secondUserId}> הותאמתם באופן אקראי. רק שניכם יכולים לראות ולכתוב בחדר הזה.\n\nכדי לסגור אותו אוטומטית, שניכם צריכים לכתוב \`!סיימתי\`.`)
+      : bt(guild.id,
+        `<@${firstUserId}> and <@${secondUserId}>, the invitation was accepted. Only you two can see and write in this room.\n\nTo close it automatically, both users must type \`!done\`.`,
+        `<@${firstUserId}> ו־<@${secondUserId}>, ההזמנה אושרה. רק שניכם יכולים לראות ולכתוב בחדר הזה.\n\nכדי לסגור אותו אוטומטית, שניכם צריכים לכתוב \`!סיימתי\`.`))
     .setTimestamp();
 
   await privateChannel.send({
@@ -888,21 +923,21 @@ async function sendFreshPanels(guild, channel) {
 
   if (features.verify) {
     await channel.send(buildVerifyPanel(guild.id));
-    sentPanels.push("Verify");
+    sentPanels.push(botText(guild.id, "Verify", "אימות"));
   }
 
   if (features.tickets) {
     for (const panel of buildTicketPanelMessages(guild.id)) {
       await channel.send(panel);
     }
-    sentPanels.push("Tickets");
+    sentPanels.push(botText(guild.id, "Tickets", "טיקטים"));
   }
 
   if (features.editBattles) {
     const editBattleChannel = await guild.channels.fetch(editBattlePanelChannelId).catch(() => null);
     const targetChannel = editBattleChannel?.isTextBased() ? editBattleChannel : channel;
     await targetChannel.send(buildEditBattlePanel(guild.id));
-    sentPanels.push("Private Chat");
+    sentPanels.push(botText(guild.id, "Private Chat", "שיחה פרטית"));
   }
 
   return sentPanels;
@@ -933,7 +968,8 @@ client.once(Events.ClientReady, (readyClient) => {
 });
 
 client.on(Events.GuildMemberAdd, async (member) => {
-  const { features, welcomeChannelId, welcomeTitle, welcomeMessage, welcomeColor, welcomeImageUrl } = getGuildConfig(member.guild.id);
+  const config = getGuildConfig(member.guild.id);
+  const { features, welcomeChannelId, welcomeTitle, welcomeMessage, welcomeColor, welcomeImageUrl } = config;
   if (!features.welcome || !welcomeChannelId) return;
 
   const channel = await member.guild.channels.fetch(welcomeChannelId).catch(() => null);
@@ -941,8 +977,11 @@ client.on(Events.GuildMemberAdd, async (member) => {
 
   const embed = new EmbedBuilder()
     .setColor(parseColor(welcomeColor))
-    .setTitle(welcomeTitle || "Welcome!")
-    .setDescription(formatTemplate(welcomeMessage || "Hey {user}, welcome to **{server}**.", member))
+    .setTitle(localizedDefault(member.guild.id, welcomeTitle, "Welcome!", "ברוכים הבאים!"))
+    .setDescription(formatTemplate(
+      localizedDefault(member.guild.id, welcomeMessage, "Hey {user}, welcome to **{server}**.", "היי {user}, ברוך הבא ל־**{server}**."),
+      member,
+    ))
     .setThumbnail(member.user.displayAvatarURL({ size: 128 }))
     .setTimestamp();
 
@@ -956,7 +995,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
 client.on(Events.MessageCreate, async (message) => {
   if (await handleModeration(message)) return;
 
-  if (!message.author.bot && message.content.trim() === "!סיימתי") {
+  if (!message.author.bot && ["!סיימתי", "!done"].includes(message.content.trim().toLowerCase())) {
     const requiredUserIds = getFinishRequiredUserIds(message.channel);
     if (!requiredUserIds.includes(message.author.id)) return;
 
@@ -965,22 +1004,26 @@ client.on(Events.MessageCreate, async (message) => {
     finishVotesByChannel.set(message.channel.id, finishVotes);
 
     if (requiredUserIds.every((userId) => finishVotes.has(userId))) {
-      await scheduleChannelClose(message.channel, "שני המשתמשים כתבו `!סיימתי`. החדר ייסגר אוטומטית בעוד 5 שניות.");
+      await scheduleChannelClose(message.channel, bt(message.guild.id,
+        "Both users typed `!done`. This room will close automatically in 5 seconds.",
+        "שני המשתמשים כתבו `!סיימתי`. החדר ייסגר אוטומטית בעוד 5 שניות."));
     } else {
-      await message.reply("סימנתי שסיימת. מחכים למשתמש השני שיכתוב `!סיימתי`.").catch(console.error);
+      await message.reply(bt(message.guild.id,
+        "Marked you as finished. Waiting for the other user to type `!done`.",
+        "סימנתי שסיימת. מחכים למשתמש השני שיכתוב `!סיימתי`." )).catch(console.error);
     }
     return;
   }
 
-  if (!message.author.bot && message.content.trim() === "!חדש-כפתורים") {
+  if (!message.author.bot && ["!חדש-כפתורים", "!refresh-panels"].includes(message.content.trim().toLowerCase())) {
     if (!message.member?.permissions?.has(PermissionFlagsBits.ManageGuild)) {
-      await message.reply("רק מי שיש לו Manage Server יכול לחדש את הכפתורים.").catch(console.error);
+      await message.reply(bt(message.guild.id, "Only a server manager can refresh the panels.", "רק מי שיש לו Manage Server יכול לחדש את הכפתורים.")).catch(console.error);
       return;
     }
 
     await sendFreshPanels(message.guild, message.channel).catch(console.error);
 
-    await message.reply("חידשתי את הכפתורים הפעילים לשרת הזה.").catch(console.error);
+    await message.reply(bt(message.guild.id, "I refreshed the active panels for this server.", "חידשתי את הכפתורים הפעילים לשרת הזה.")).catch(console.error);
     return;
   }
 
@@ -989,7 +1032,7 @@ client.on(Events.MessageCreate, async (message) => {
 
   const voiceChannel = message.member?.voice?.channel;
   if (!voiceChannel) {
-    await message.reply("אתה צריך להיות בשיחה כדי לכתוב `!help`.").catch(console.error);
+    await message.reply(bt(message.guild.id, "Join a voice channel before using `!help`.", "צריך להיות בשיחת קול כדי לכתוב `!help`. ")).catch(console.error);
     return;
   }
 
@@ -1004,32 +1047,32 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
   if (interaction.isChatInputCommand() && interaction.commandName === "help") {
     if (!isFeatureEnabled(interaction.guild.id, "help")) {
-      await interaction.reply({ content: "מערכת העזרה כבויה בשרת הזה.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Help is disabled on this server.", "מערכת העזרה כבויה בשרת הזה."), flags: 64 });
       return;
     }
 
     const voiceChannel = interaction.member?.voice?.channel;
     if (!voiceChannel) {
       await interaction.reply({
-        content: "אתה צריך להיות בשיחה כדי לכתוב `!help`.",
+        content: bt(interaction.guild.id, "Join a voice channel before using `!help`.", "צריך להיות בשיחת קול כדי לכתוב `!help`."),
         flags: 64,
       });
       return;
     }
 
     await interaction.channel.send(buildHelpRequest(interaction.member, interaction.channel, voiceChannel));
-    await interaction.reply({ content: "הבקשה נשלחה לצוות.", flags: 64 });
+    await interaction.reply({ content: bt(interaction.guild.id, "Your request was sent to the staff.", "הבקשה נשלחה לצוות."), flags: 64 });
     return;
   }
 
   if (interaction.isChatInputCommand() && interaction.commandName === "setup-ticket") {
     if (!isFeatureEnabled(interaction.guild.id, "tickets")) {
-      await interaction.reply({ content: "מערכת הטיקטים כבויה בשרת הזה.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Tickets are disabled on this server.", "מערכת הטיקטים כבויה בשרת הזה."), flags: 64 });
       return;
     }
 
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-      await interaction.reply({ content: "You need Manage Server permission to use this.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "You need Manage Server permission to use this.", "נדרשת הרשאת ניהול שרת כדי להשתמש בזה."), flags: 64 });
       return;
     }
 
@@ -1038,57 +1081,59 @@ client.on(Events.InteractionCreate, async (interaction) => {
     for (const panel of buildTicketPanelMessages(interaction.guild.id)) {
       await interaction.channel.send(panel);
     }
-    await interaction.reply({ content: "Ticket panel posted.", flags: 64 });
+    await interaction.reply({ content: bt(interaction.guild.id, "Ticket panel posted.", "פאנל הטיקטים נשלח."), flags: 64 });
     return;
   }
 
   if (interaction.isChatInputCommand() && ["setup-edit-battle", "setup-private-chat"].includes(interaction.commandName)) {
     if (!isFeatureEnabled(interaction.guild.id, "editBattles")) {
-      await interaction.reply({ content: "Private Chat is disabled on this server.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Private Chat is disabled on this server.", "השיחה הפרטית כבויה בשרת הזה."), flags: 64 });
       return;
     }
 
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-      await interaction.reply({ content: "You need Manage Server permission to use this.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "You need Manage Server permission to use this.", "נדרשת הרשאת ניהול שרת כדי להשתמש בזה."), flags: 64 });
       return;
     }
 
     await interaction.channel.send(buildEditBattlePanel(interaction.guild.id));
-    await interaction.reply({ content: "Private Chat panel posted.", flags: 64 });
+    await interaction.reply({ content: bt(interaction.guild.id, "Private Chat panel posted.", "פאנל השיחה הפרטית נשלח."), flags: 64 });
     return;
   }
 
   if (interaction.isChatInputCommand() && interaction.commandName === "setup-verify") {
     if (!isFeatureEnabled(interaction.guild.id, "verify")) {
-      await interaction.reply({ content: "מערכת האימות כבויה בשרת הזה.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Verification is disabled on this server.", "מערכת האימות כבויה בשרת הזה."), flags: 64 });
       return;
     }
 
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-      await interaction.reply({ content: "You need Manage Server permission to use this.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "You need Manage Server permission to use this.", "נדרשת הרשאת ניהול שרת כדי להשתמש בזה."), flags: 64 });
       return;
     }
 
     setGuildConfig(interaction.guild.id, { verifyPanelChannelId: interaction.channel.id });
     await interaction.channel.send(buildVerifyPanel(interaction.guild.id));
 
-    await interaction.reply({ content: "Verification panel posted.", flags: 64 });
+    await interaction.reply({ content: bt(interaction.guild.id, "Verification panel posted.", "פאנל האימות נשלח."), flags: 64 });
     return;
   }
 
   if (interaction.isButton() && interaction.customId === EDIT_BATTLE_JOIN_BUTTON_ID) {
     if (!isFeatureEnabled(interaction.guild.id, "editBattles")) {
-      await interaction.reply({ content: "Private Chat is disabled on this server.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Private Chat is disabled on this server.", "השיחה הפרטית כבויה בשרת הזה."), flags: 64 });
       return;
     }
 
     await interaction.reply({
-      content: "Choose the user you want to invite. The private room opens only after they invite you back.",
+      content: bt(interaction.guild.id,
+        "Choose a user to invite. A private room opens after they accept your invitation.",
+        "בחרו משתמש להזמנה. חדר פרטי ייפתח לאחר שהוא יאשר את ההזמנה."),
       components: [
         new ActionRowBuilder().addComponents(
           new UserSelectMenuBuilder()
             .setCustomId(PRIVATE_CHAT_USER_SELECT_ID)
-            .setPlaceholder("Choose a user")
+            .setPlaceholder(bt(interaction.guild.id, "Choose a user", "בחרו משתמש"))
             .setMinValues(1)
             .setMaxValues(1),
         ),
@@ -1100,7 +1145,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
   if (interaction.isButton() && interaction.customId === RANDOM_PRIVATE_CHAT_BUTTON_ID) {
     if (!isFeatureEnabled(interaction.guild.id, "editBattles")) {
-      await interaction.reply({ content: "Private Chat is disabled on this server.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Private Chat is disabled on this server.", "השיחה הפרטית כבויה בשרת הזה."), flags: 64 });
       return;
     }
 
@@ -1113,7 +1158,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (ownQueueIndex !== -1) {
       queue.splice(ownQueueIndex, 1);
       if (!queue.length) randomPrivateChatQueues.delete(guildId);
-      await interaction.reply({ content: "יצאת מההמתנה להתאמה אקראית.", flags: 64 });
+      await interaction.reply({ content: bt(guildId, "You left the random match queue.", "יצאת מההמתנה להתאמה אקראית."), flags: 64 });
       return;
     }
 
@@ -1131,7 +1176,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
       queue.push(userId);
       randomPrivateChatQueues.set(guildId, queue);
       await interaction.reply({
-        content: "נכנסת להמתנה. ברגע שמשתמש נוסף ילחץ על הכפתור ייפתח לכם חדר פרטי.",
+        content: bt(guildId,
+          "You are in the queue. A private room will open when another user joins.",
+          "נכנסת להמתנה. ברגע שמשתמש נוסף ילחץ על הכפתור ייפתח לכם חדר פרטי."),
         flags: 64,
       });
       return;
@@ -1149,17 +1196,17 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (!privateChannel) {
       queue.unshift(matchedUserId);
       randomPrivateChatQueues.set(guildId, queue);
-      await interaction.editReply("לא הצלחתי לפתוח חדר פרטי. צריך לבדוק שלבוט יש הרשאת Manage Channels.");
+      await interaction.editReply(bt(guildId, "I couldn't open a private room. Check that the bot has Manage Channels permission.", "לא הצלחתי לפתוח חדר פרטי. צריך לבדוק שלבוט יש הרשאת Manage Channels."));
       return;
     }
 
-    await interaction.editReply(`נמצאה התאמה! החדר הפרטי שלכם: ${privateChannel}`);
+    await interaction.editReply(bt(guildId, `Match found! Your private room: ${privateChannel}`, `נמצאה התאמה! החדר הפרטי שלכם: ${privateChannel}`));
     return;
   }
 
   if (interaction.isButton() && interaction.customId === PRIVATE_CHAT_INVITATIONS_BUTTON_ID) {
     if (!isFeatureEnabled(interaction.guild.id, "editBattles")) {
-      await interaction.reply({ content: "Private Chat is disabled on this server.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Private Chat is disabled on this server.", "השיחה הפרטית כבויה בשרת הזה."), flags: 64 });
       return;
     }
 
@@ -1169,18 +1216,18 @@ client.on(Events.InteractionCreate, async (interaction) => {
       .slice(0, 5);
 
     if (!invitations.length) {
-      await interaction.reply({ content: "You do not have any pending Private Chat invitations.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "You don't have any pending Private Chat invitations.", "אין לך הזמנות ממתינות לשיחה פרטית."), flags: 64 });
       return;
     }
 
     const rows = invitations.map(([inviterId]) => new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`${PRIVATE_CHAT_ACCEPT_PREFIX}${inviterId}`)
-        .setLabel(`Accept ${inviterId.slice(-4)}`)
+        .setLabel(bt(interaction.guild.id, `Accept ${inviterId.slice(-4)}`, `אישור ${inviterId.slice(-4)}`))
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId(`${PRIVATE_CHAT_DECLINE_PREFIX}${inviterId}`)
-        .setLabel(`Decline ${inviterId.slice(-4)}`)
+        .setLabel(bt(interaction.guild.id, `Decline ${inviterId.slice(-4)}`, `דחייה ${inviterId.slice(-4)}`))
         .setStyle(ButtonStyle.Danger),
     ));
 
@@ -1188,7 +1235,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       .map(([inviterId]) => `• <@${inviterId}>`)
       .join("\n");
     await interaction.reply({
-      content: `Your pending Private Chat invitations:\n${invitationList}`,
+      content: `${bt(interaction.guild.id, "Your pending Private Chat invitations:", "ההזמנות הממתינות שלך לשיחה פרטית:")}\n${invitationList}`,
       components: rows,
       flags: 64,
     });
@@ -1199,14 +1246,14 @@ client.on(Events.InteractionCreate, async (interaction) => {
     const inviterId = interaction.customId.slice(PRIVATE_CHAT_DECLINE_PREFIX.length);
     const guildInvites = privateChatInvites.get(interaction.guild.id) ?? new Map();
     if (guildInvites.get(inviterId) !== interaction.user.id) {
-      await interaction.reply({ content: "This invitation is no longer available.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "This invitation is no longer available.", "ההזמנה הזאת כבר לא זמינה."), flags: 64 });
       return;
     }
 
     guildInvites.delete(inviterId);
     if (!guildInvites.size) privateChatInvites.delete(interaction.guild.id);
     await interaction.update({
-      content: `Invitation from <@${inviterId}> declined.`,
+      content: bt(interaction.guild.id, `Invitation from <@${inviterId}> declined.`, `דחית את ההזמנה של <@${inviterId}>.`),
       components: [],
     });
     return;
@@ -1216,14 +1263,14 @@ client.on(Events.InteractionCreate, async (interaction) => {
     const inviterId = interaction.customId.slice(PRIVATE_CHAT_ACCEPT_PREFIX.length);
     const guildInvites = privateChatInvites.get(interaction.guild.id) ?? new Map();
     if (guildInvites.get(inviterId) !== interaction.user.id) {
-      await interaction.reply({ content: "This invitation is no longer available.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "This invitation is no longer available.", "ההזמנה הזאת כבר לא זמינה."), flags: 64 });
       return;
     }
 
     const inviter = await interaction.guild.members.fetch(inviterId).catch(() => null);
     if (!inviter || inviter.user.bot) {
       guildInvites.delete(inviterId);
-      await interaction.update({ content: "The user who sent this invitation is no longer available.", components: [] });
+      await interaction.update({ content: bt(interaction.guild.id, "The user who sent this invitation is no longer available.", "המשתמש ששלח את ההזמנה כבר לא זמין."), components: [] });
       return;
     }
 
@@ -1237,7 +1284,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (!privateChannel) {
       await interaction.editReply({
-        content: "I could not open the private chat. Check that the bot has Manage Channels permission.",
+        content: bt(interaction.guild.id, "I couldn't open the private chat. Check that the bot has Manage Channels permission.", "לא הצלחתי לפתוח שיחה פרטית. צריך לבדוק שלבוט יש הרשאת Manage Channels."),
         components: [],
       });
       return;
@@ -1246,7 +1293,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     guildInvites.delete(inviterId);
     if (!guildInvites.size) privateChatInvites.delete(interaction.guild.id);
     await interaction.editReply({
-      content: `Invitation accepted. Your private chat: ${privateChannel}`,
+      content: bt(interaction.guild.id, `Invitation accepted. Your private chat: ${privateChannel}`, `אישרת את ההזמנה. השיחה הפרטית שלכם: ${privateChannel}`),
       components: [],
     });
     return;
@@ -1254,20 +1301,20 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
   if (interaction.isUserSelectMenu() && interaction.customId === PRIVATE_CHAT_USER_SELECT_ID) {
     if (!isFeatureEnabled(interaction.guild.id, "editBattles")) {
-      await interaction.reply({ content: "Private Chat is disabled on this server.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Private Chat is disabled on this server.", "השיחה הפרטית כבויה בשרת הזה."), flags: 64 });
       return;
     }
 
     const inviterId = interaction.user.id;
     const targetId = interaction.values[0];
     if (targetId === inviterId) {
-      await interaction.reply({ content: "Choose another user, not yourself.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Choose someone else. You can't invite yourself.", "צריך לבחור משתמש אחר, אי אפשר להזמין את עצמך."), flags: 64 });
       return;
     }
 
     const targetMember = await interaction.guild.members.fetch(targetId).catch(() => null);
     if (!targetMember || targetMember.user.bot) {
-      await interaction.reply({ content: "Choose a real server member.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Choose a server member who is still here.", "צריך לבחור משתמש שנמצא בשרת."), flags: 64 });
       return;
     }
 
@@ -1276,24 +1323,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
     guildInvites.set(inviterId, targetId);
 
     await interaction.reply({
-      content: `Invitation sent to <@${targetId}>. They can open **My Invitations** in the Private Chat panel to accept or decline it.`,
-      flags: 64,
-    });
-    return;
-
-    const embed = new EmbedBuilder()
-      .setColor(0x8b2cff)
-      .setTitle("Private Chat Opened")
-      .setDescription(`<@${inviterId}> and <@${targetId}>\nOnly you two can see and write in this room.\n\nTo close it automatically, both users need to write \`!סיימתי\`.`)
-      .setTimestamp();
-
-    await privateChannel.send({
-      content: `<@${inviterId}> <@${targetId}>`,
-      embeds: [embed],
-    });
-
-    await interaction.reply({
-      content: `Private chat opened: ${privateChannel}`,
+      content: bt(interaction.guild.id,
+        `Invitation sent to <@${targetId}>. They can open **My Invitations** in the Private Chat panel to accept or decline it.`,
+        `ההזמנה נשלחה אל <@${targetId}>. הוא יכול לפתוח את **ההזמנות שלי** בפאנל Private Chat ולאשר או לדחות אותה.`),
       flags: 64,
     });
     return;
@@ -1310,13 +1342,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
     const validStaffRoleIds = getValidRoleIds(interaction.guild, staffRoleIds);
 
     if (!features.tickets) {
-      await interaction.reply({ content: "סוג הטיקט הזה כבוי כרגע.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "This ticket type is currently disabled.", "סוג הטיקט הזה כבוי כרגע."), flags: 64 });
       return;
     }
 
     if (!canOpenTicket(interaction.member)) {
       await interaction.reply({
-        content: "רק מי שיש לו את הרול המתאים יכול לפתוח טיקט.",
+        content: bt(interaction.guild.id, "You need the required role to open a ticket.", "רק מי שיש לו את הרול המתאים יכול לפתוח טיקט."),
         flags: 64,
       });
       return;
@@ -1325,13 +1357,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
     await interaction.deferReply({ flags: 64 });
 
     if (!await botCanManageChannels(interaction.guild)) {
-      await interaction.editReply("אין לי הרשאת Manage Channels בשרת הזה. צריך להזמין אותי עם Administrator או לתת לי Manage Channels.");
+      await interaction.editReply(bt(interaction.guild.id, "I don't have Manage Channels permission. Give the bot Manage Channels or Administrator.", "אין לי הרשאת Manage Channels בשרת הזה. צריך לתת לבוט Manage Channels או Administrator."));
       return;
     }
 
     const parentCategoryId = await getOrCreateTicketCategory(interaction.guild, ticketCategoryId).catch(async (error) => {
       console.error(error);
-      await interaction.editReply("לא הצלחתי להכין קטגוריית Tickets. תבדוק שלבוט יש הרשאת Manage Channels בשרת הזה.");
+      await interaction.editReply(bt(interaction.guild.id, "I couldn't create the Tickets category. Check that the bot has Manage Channels permission.", "לא הצלחתי ליצור קטגוריית טיקטים. תבדקו שלבוט יש הרשאת Manage Channels בשרת הזה."));
       return null;
     });
 
@@ -1378,7 +1410,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
       permissionOverwrites,
     }).catch(async (error) => {
       console.error(error);
-      await interaction.editReply(`לא הצלחתי לפתוח טיקט גם בלי קטגוריה. קוד שגיאה: ${error.code || "unknown"}. תבדוק שיש לי Administrator או Manage Channels בשרת הזה.`);
+      await interaction.editReply(bt(interaction.guild.id,
+        `I couldn't open the ticket, even without a category. Error code: ${error.code || "unknown"}. Check that the bot has Administrator or Manage Channels.`,
+        `לא הצלחתי לפתוח טיקט גם בלי קטגוריה. קוד שגיאה: ${error.code || "unknown"}. תבדקו שלבוט יש Administrator או Manage Channels בשרת הזה.`));
       return null;
     });
 
@@ -1389,30 +1423,30 @@ client.on(Events.InteractionCreate, async (interaction) => {
       .setTitle(ticketType.embedTitle)
       .setDescription(`${interaction.user}, ${ticketType.intro}`)
       .addFields(
-        { name: "סטטוס", value: "ממתין לצוות" },
-        { name: "נלקח על ידי", value: "אף אחד עדיין" },
+        { name: bt(interaction.guild.id, "Status", "סטטוס"), value: bt(interaction.guild.id, "Waiting for staff", "ממתין לצוות") },
+        { name: bt(interaction.guild.id, "Claimed by", "נלקח על ידי"), value: bt(interaction.guild.id, "No one yet", "אף אחד עדיין") },
       )
       .setTimestamp();
 
     await ticketChannel.send({
       content: `${interaction.user}`,
       embeds: [embed],
-      components: [buildTicketActionRow()],
+      components: [buildTicketActionRow({ guildId: interaction.guild.id })],
     });
 
-    await interaction.editReply(`פתחתי לך טיקט: ${ticketChannel}`);
+    await interaction.editReply(bt(interaction.guild.id, `Your ticket is open: ${ticketChannel}`, `פתחתי לך טיקט: ${ticketChannel}`));
     return;
   }
 
   if (interaction.isButton() && interaction.customId === TICKET_CLAIM_BUTTON_ID) {
     if (!isStaff(interaction.member)) {
-      await interaction.reply({ content: "רק צוות יכול לקחת טיקט.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Only staff can claim a ticket.", "רק צוות יכול לקחת טיקט."), flags: 64 });
       return;
     }
 
     const ticketOwnerId = getTicketOwnerId(interaction.channel);
     if (!ticketOwnerId) {
-      await interaction.reply({ content: "לא הצלחתי לזהות מי פתח את הטיקט.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "I couldn't identify who opened this ticket.", "לא הצלחתי לזהות מי פתח את הטיקט."), flags: 64 });
       return;
     }
 
@@ -1440,7 +1474,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } catch (error) {
       console.error(error);
       await interaction.followUp({
-        content: "לא הצלחתי לשנות הרשאות לטיקט. תבדוק שיש לי Manage Channels.",
+        content: bt(interaction.guild.id, "I couldn't update the ticket permissions. Check that the bot has Manage Channels.", "לא הצלחתי לשנות הרשאות לטיקט. צריך לבדוק שיש לבוט Manage Channels."),
         flags: 64,
       });
       return;
@@ -1450,17 +1484,19 @@ client.on(Events.InteractionCreate, async (interaction) => {
     const embed = EmbedBuilder.from(oldEmbed ?? new EmbedBuilder())
       .setColor(0x2ecc71)
       .setFields(
-        { name: "סטטוס", value: "בטיפול" },
-        { name: "נלקח על ידי", value: `${interaction.user}` },
+        { name: bt(interaction.guild.id, "Status", "סטטוס"), value: bt(interaction.guild.id, "In progress", "בטיפול") },
+        { name: bt(interaction.guild.id, "Claimed by", "נלקח על ידי"), value: `${interaction.user}` },
       )
       .setTimestamp();
 
     await interaction.message.edit({
       embeds: [embed],
-      components: [buildTicketActionRow({ claimedBy: interaction.user.username })],
+      components: [buildTicketActionRow({ claimedBy: interaction.user.username, guildId: interaction.guild.id })],
     });
 
-    await interaction.channel.send(`הטיקט נלקח על ידי ${interaction.user}. מעכשיו רק ${interaction.user} ו־<@${ticketOwnerId}> יכולים לראות אותו.`);
+    await interaction.channel.send(bt(interaction.guild.id,
+      `Ticket claimed by ${interaction.user}. From now on, only ${interaction.user} and <@${ticketOwnerId}> can see it.`,
+      `הטיקט נלקח על ידי ${interaction.user}. מעכשיו רק ${interaction.user} ו־<@${ticketOwnerId}> יכולים לראות אותו.`));
     return;
   }
 
@@ -1470,13 +1506,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (!isStaff(interaction.member) && !canOwnerClose) {
       await interaction.reply({
-        content: "רק צוות יכול לסגור את הטיקט.",
+        content: bt(interaction.guild.id, "Only staff can close this ticket.", "רק צוות יכול לסגור את הטיקט."),
         flags: 64,
       });
       return;
     }
 
-    await interaction.reply("הטיקט ייסגר בעוד 5 שניות.");
+    await interaction.reply(bt(interaction.guild.id, "This ticket will close in 5 seconds.", "הטיקט ייסגר בעוד 5 שניות."));
     await sendTicketTranscript(interaction.channel, `${interaction.user.tag || interaction.user.username} (${interaction.user.id})`).catch(console.error);
     setTimeout(() => {
       interaction.channel.delete("Ticket closed").catch(console.error);
@@ -1486,27 +1522,27 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
   if (interaction.isButton() && interaction.customId === HELP_CLAIM_BUTTON_ID) {
     if (!isStaff(interaction.member)) {
-      await interaction.reply({ content: "רק צוות עם הרול המתאים יכול לקחת את הפנייה הזאת.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Only staff with the required role can claim this request.", "רק חבר צוות עם הרול המתאים יכול לקחת את הפנייה הזאת."), flags: 64 });
       return;
     }
 
     const oldEmbed = interaction.message.embeds[0];
-    const voiceField = oldEmbed?.fields?.find((field) => field.name === "שיחת קול");
-    const requestChannelField = oldEmbed?.fields?.find((field) => field.name === "חדר בקשה");
+    const voiceField = oldEmbed?.fields?.find((field) => ["Voice channel", "שיחת קול"].includes(field.name));
+    const requestChannelField = oldEmbed?.fields?.find((field) => ["Request channel", "חדר בקשה"].includes(field.name));
 
     const embed = EmbedBuilder.from(oldEmbed ?? new EmbedBuilder())
       .setColor(0x2ecc71)
       .setFields(
-        { name: "סטטוס", value: `בטיפול של ${interaction.user}` },
-        { name: "שיחת קול", value: voiceField?.value ?? "לא ידוע" },
-        { name: "חדר בקשה", value: requestChannelField?.value ?? `${interaction.channel}` },
+        { name: bt(interaction.guild.id, "Status", "סטטוס"), value: bt(interaction.guild.id, `Claimed by ${interaction.user}`, `בטיפול של ${interaction.user}`) },
+        { name: bt(interaction.guild.id, "Voice channel", "שיחת קול"), value: voiceField?.value ?? bt(interaction.guild.id, "Unknown", "לא ידוע") },
+        { name: bt(interaction.guild.id, "Request channel", "חדר בקשה"), value: requestChannelField?.value ?? `${interaction.channel}` },
       )
       .setTimestamp();
 
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(HELP_CLAIM_BUTTON_ID)
-        .setLabel(`נלקח על ידי ${interaction.user.username}`)
+          .setLabel(bt(interaction.guild.id, `Claimed by ${interaction.user.username}`, `נלקח על ידי ${interaction.user.username}`))
         .setStyle(ButtonStyle.Success)
         .setDisabled(true),
     );
@@ -1520,12 +1556,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
     const giveaway = getGiveaway(giveawayId);
 
     if (!giveaway || giveaway.ended) {
-      await interaction.reply({ content: "ההגרלה הזאת כבר לא פעילה.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "This giveaway is no longer active.", "ההגרלה הזאת כבר לא פעילה."), flags: 64 });
       return;
     }
 
     if (!isFeatureEnabled(interaction.guild.id, "giveaways")) {
-      await interaction.reply({ content: "מערכת ההגרלות כבויה בשרת הזה.", flags: 64 });
+      await interaction.reply({ content: bt(interaction.guild.id, "Giveaways are disabled on this server.", "מערכת ההגרלות כבויה בשרת הזה."), flags: 64 });
       return;
     }
 
@@ -1542,7 +1578,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
 
     await interaction.reply({
-      content: alreadyJoined ? "אתה כבר משתתף בהגרלה הזאת." : "נכנסת להגרלה. בהצלחה!",
+      content: alreadyJoined
+        ? bt(interaction.guild.id, "You're already in this giveaway.", "אתה כבר משתתף בהגרלה הזאת.")
+        : bt(interaction.guild.id, "You joined the giveaway. Good luck!", "נכנסת להגרלה. בהצלחה!"),
       flags: 64,
     });
     return;
@@ -1552,31 +1590,31 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
   const { features, verifiedRoleId } = getGuildConfig(interaction.guild.id);
   if (!features.verify) {
-    await interaction.reply({ content: "מערכת האימות כבויה בשרת הזה.", flags: 64 });
+    await interaction.reply({ content: bt(interaction.guild.id, "Verification is disabled on this server.", "מערכת האימות כבויה בשרת הזה."), flags: 64 });
     return;
   }
 
   if (!verifiedRoleId) {
-    await interaction.reply({ content: "Verification role is not configured yet.", flags: 64 });
+    await interaction.reply({ content: bt(interaction.guild.id, "The verification role hasn't been configured yet.", "תפקיד האימות עדיין לא הוגדר."), flags: 64 });
     return;
   }
 
   const role = await interaction.guild.roles.fetch(verifiedRoleId).catch(() => null);
   if (!role) {
-    await interaction.reply({ content: "I could not find the configured verification role.", flags: 64 });
+    await interaction.reply({ content: bt(interaction.guild.id, "I couldn't find the configured verification role.", "לא מצאתי את תפקיד האימות שהוגדר."), flags: 64 });
     return;
   }
 
   await interaction.member.roles.add(role).catch(async (error) => {
     console.error(error);
     await interaction.reply({
-      content: "I could not add the role. Check my role position and permissions.",
+      content: bt(interaction.guild.id, "I couldn't add the role. Check my role position and permissions.", "לא הצלחתי להוסיף את התפקיד. בדקו את מיקום התפקיד ואת ההרשאות שלי."),
       flags: 64,
     });
   });
 
   if (!interaction.replied) {
-    await interaction.reply({ content: "You are verified. Welcome in!", flags: 64 });
+    await interaction.reply({ content: bt(interaction.guild.id, "You're verified. Welcome!", "האימות הושלם. ברוך הבא!"), flags: 64 });
   }
 });
 

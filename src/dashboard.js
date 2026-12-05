@@ -16,6 +16,7 @@ const {
   StringSelectMenuBuilder,
 } = require("discord.js");
 const { DEFAULT_CONFIG, getGuildConfig, setGuildConfig } = require("./config-store");
+const { botText, localizedDefault } = require("./bot-locale");
 const { getGiveaway, readGiveaways, setGiveaway } = require("./giveaway-store");
 const { isPremiumGuild } = require("./premium-store");
 
@@ -117,7 +118,7 @@ function parseColor(value, fallback = 0x2ecc71) {
   return fallback;
 }
 
-function getTicketTypes(config) {
+function getTicketTypes(config, guildId) {
   const ticketTypes = Array.isArray(config.ticketTypes) && config.ticketTypes.length
     ? config.ticketTypes
     : DEFAULT_CONFIG.ticketTypes;
@@ -127,7 +128,7 @@ function getTicketTypes(config) {
     return {
       id,
       buttonId: `open_ticket_${id}`,
-      buttonLabel: ticketType.buttonLabel || `טיקט ${index + 1}`,
+      buttonLabel: localizedDefault(guildId, ticketType.buttonLabel, "Open ticket", `טיקט ${index + 1}`),
       channelPrefix: slugForConfig(ticketType.channelPrefix || ticketType.buttonLabel || id, "ticket"),
       buttonStyle: ticketType.buttonStyle || "primary",
     };
@@ -153,7 +154,7 @@ function formatPreviewTemplate(template, guild) {
 
 function buildTicketPanelMessages(guildId) {
   const config = getGuildConfig(guildId);
-  const ticketTypes = getTicketTypes(config);
+  const ticketTypes = getTicketTypes(config, guildId);
   const chunks = [];
   for (let index = 0; index < ticketTypes.length; index += 25) {
     chunks.push(ticketTypes.slice(index, index + 25));
@@ -162,8 +163,11 @@ function buildTicketPanelMessages(guildId) {
   return chunks.map((chunk, chunkIndex) => {
     const embed = new EmbedBuilder()
       .setColor(0x8b2cff)
-      .setTitle(chunks.length > 1 ? `${config.ticketPanelTitle || "פתיחת טיקטים"} ${chunkIndex + 1}` : (config.ticketPanelTitle || "פתיחת טיקטים"))
-      .setDescription(config.ticketPanelDescription || "Click the button to open a ticket for the staff.");
+      .setTitle(chunks.length > 1
+        ? `${localizedDefault(guildId, config.ticketPanelTitle, "Open tickets", "פתיחת טיקטים")} ${chunkIndex + 1}`
+        : localizedDefault(guildId, config.ticketPanelTitle, "Open tickets", "פתיחת טיקטים"))
+      .setDescription(localizedDefault(guildId, config.ticketPanelDescription,
+        "Click the button to open a ticket for the staff.", "לחצו על הכפתור כדי לפתוח טיקט לצוות."));
 
     const files = [];
     if (config.ticketPanelImageUrl) {
@@ -178,7 +182,7 @@ function buildTicketPanelMessages(guildId) {
       rows.push(new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId(TICKET_SELECT_MENU_ID)
-          .setPlaceholder("בחרו נושא לטיקט")
+          .setPlaceholder(botText(guildId, "Choose a ticket topic", "בחרו נושא לטיקט"))
           .addOptions(chunk.map((ticketType) => ({
             label: ticketType.buttonLabel.slice(0, 100),
             value: ticketType.id,
@@ -202,7 +206,7 @@ function buildTicketPanelMessages(guildId) {
 function buildVerifyPanel(guildId) {
   const config = getGuildConfig(guildId);
   const components = [
-    { type: 10, content: config.verifyText || "Click the button to get verified" },
+    { type: 10, content: localizedDefault(guildId, config.verifyText, "Click the button to get verified", "לחצו על הכפתור כדי לקבל גישה לשרת") },
   ];
 
   if (config.verifyImageUrl) {
@@ -215,7 +219,7 @@ function buildVerifyPanel(guildId) {
       {
         type: 2,
         custom_id: VERIFY_BUTTON_ID,
-        label: config.verifyButtonLabel || "Verify",
+        label: localizedDefault(guildId, config.verifyButtonLabel, "Verify", "אימות").slice(0, 80),
         style: 3,
       },
     ],
@@ -237,8 +241,11 @@ function buildWelcomeMessage(guild) {
   const config = getGuildConfig(guild.id);
   const embed = new EmbedBuilder()
     .setColor(parseColor(config.welcomeColor))
-    .setTitle(config.welcomeTitle || "Welcome!")
-    .setDescription(formatPreviewTemplate(config.welcomeMessage || "Hey {user}, welcome to **{server}**.", guild))
+    .setTitle(localizedDefault(guild.id, config.welcomeTitle, "Welcome!", "ברוכים הבאים!"))
+    .setDescription(formatPreviewTemplate(
+      localizedDefault(guild.id, config.welcomeMessage, "Hey {user}, welcome to **{server}**.", "היי {user}, ברוך הבא ל־**{server}**."),
+      guild,
+    ))
     .setTimestamp();
 
   if (client.user) {
@@ -253,19 +260,20 @@ function buildWelcomeMessage(guild) {
 }
 
 function buildGiveawayMessage(giveaway) {
+  const guildId = giveaway.guildId;
   const ended = Boolean(giveaway.ended);
   const winnersText = giveaway.winnerIds?.length
     ? giveaway.winnerIds.map((userId) => `<@${userId}>`).join(", ")
-    : "עדיין אין";
+    : botText(guildId, "None yet", "עדיין אין");
 
   const embed = new EmbedBuilder()
     .setColor(ended ? 0x2ecc71 : 0xf1c40f)
     .setTitle(`🎉 ${giveaway.prize}`)
-    .setDescription(giveaway.description || "Click the button to join the giveaway.")
+    .setDescription(localizedDefault(guildId, giveaway.description, "Click the button to join the giveaway.", "לחצו על הכפתור כדי להשתתף בהגרלה."))
     .addFields(
-      { name: "זוכים", value: String(giveaway.winnerCount || 1), inline: true },
-      { name: "משתתפים", value: String(giveaway.participants?.length || 0), inline: true },
-      { name: ended ? "זוכים שנבחרו" : "נגמר", value: ended ? winnersText : `<t:${Math.floor(giveaway.endAt / 1000)}:R>`, inline: false },
+      { name: botText(guildId, "Winners", "זוכים"), value: String(giveaway.winnerCount || 1), inline: true },
+      { name: botText(guildId, "Participants", "משתתפים"), value: String(giveaway.participants?.length || 0), inline: true },
+      { name: ended ? botText(guildId, "Selected winners", "הזוכים שנבחרו") : botText(guildId, "Ends", "מסתיימת"), value: ended ? winnersText : `<t:${Math.floor(giveaway.endAt / 1000)}:R>`, inline: false },
     )
     .setTimestamp();
 
@@ -277,7 +285,7 @@ function buildGiveawayMessage(giveaway) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId(`${GIVEAWAY_JOIN_PREFIX}${giveaway.id}`)
-          .setLabel(ended ? "ההגרלה נגמרה" : "השתתף בהגרלה")
+          .setLabel(ended ? botText(guildId, "Giveaway ended", "ההגרלה הסתיימה") : botText(guildId, "Join giveaway", "השתתף בהגרלה"))
           .setStyle(ended ? ButtonStyle.Secondary : ButtonStyle.Success)
           .setDisabled(ended),
       ),
@@ -303,8 +311,10 @@ function buildEditBattlePanel(guildId) {
   const config = getGuildConfig(guildId);
   const embed = new EmbedBuilder()
     .setColor(parseColor(config.privateChatPanelColor, 0x8b2cff))
-    .setTitle(String(config.privateChatPanelTitle || "Private Chat").slice(0, 256))
-    .setDescription(String(config.privateChatPanelDescription || "Click the button, choose the person you want to invite, and ask them to invite you back. A private room opens only when both users invite each other.").slice(0, 4096));
+    .setTitle(String(localizedDefault(guildId, config.privateChatPanelTitle, "Private Chat", "שיחה פרטית")).slice(0, 256))
+    .setDescription(String(localizedDefault(guildId, config.privateChatPanelDescription,
+      "Click the button, choose the person you want to invite, and ask them to invite you back. A private room opens only when both users invite each other.",
+      "לחצו על הכפתור, בחרו משתמש להזמנה והמתינו לאישור. לאחר האישור ייפתח חדר פרטי לשניכם.")).slice(0, 4096));
 
   const files = [];
   if (/^https?:\/\//i.test(config.privateChatPanelImageUrl || "")) {
@@ -317,15 +327,15 @@ function buildEditBattlePanel(guildId) {
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(EDIT_BATTLE_JOIN_BUTTON_ID)
-      .setLabel(String(config.privateChatButtonLabel || "Start Private Chat").slice(0, 80))
+      .setLabel(String(localizedDefault(guildId, config.privateChatButtonLabel, "Start Private Chat", "הזמן לשיחה פרטית")).slice(0, 80))
       .setStyle(getTicketButtonStyle(config.privateChatButtonStyle)),
     new ButtonBuilder()
       .setCustomId(RANDOM_PRIVATE_CHAT_BUTTON_ID)
-      .setLabel(String(config.privateChatRandomButtonLabel || "Random Private Chat").slice(0, 80))
+      .setLabel(String(localizedDefault(guildId, config.privateChatRandomButtonLabel, "Random Private Chat", "התאמה אקראית")).slice(0, 80))
       .setStyle(getTicketButtonStyle(config.privateChatRandomButtonStyle)),
     new ButtonBuilder()
       .setCustomId(PRIVATE_CHAT_INVITATIONS_BUTTON_ID)
-      .setLabel(String(config.privateChatInvitationsButtonLabel || "My Invitations").slice(0, 80))
+      .setLabel(String(localizedDefault(guildId, config.privateChatInvitationsButtonLabel, "My Invitations", "ההזמנות שלי")).slice(0, 80))
       .setStyle(ButtonStyle.Secondary),
   );
 
@@ -435,6 +445,7 @@ function buildGuildConfigFromBody(body, files = {}, guildId = "") {
       moderation: Boolean(body.featureModeration),
       music: Boolean(body.featureMusic),
     },
+    botLanguage: body.botLanguage === "en" ? "en" : "he",
     ticketCategoryId: keepExistingWhenBlank(body.ticketCategoryId, existingConfig.ticketCategoryId),
     ticketOpenRoleId: keepExistingWhenBlank(body.ticketOpenRoleId, existingConfig.ticketOpenRoleId),
     ticketPanelChannelId: keepExistingWhenBlank(body.ticketPanelChannelId, existingConfig.ticketPanelChannelId),
@@ -1297,6 +1308,15 @@ app.get("/guild/:guildId", requireAuth, requireGuildAdmin, async (req, res) => {
             <h1 class="home-title">Bread Bot</h1>
             <p class="home-subtitle">Manage your server through the Bread Bot dashboard. Use the side sections to configure tickets, verification, Welcome, and the rest of the systems clearly.</p>
             <p class="muted">Current plan: <strong>${premium ? "Premium" : "Free"}</strong></p>
+            <div class="card">
+              <h2>Bot language</h2>
+              <p class="muted">Choose the language for the bot's replies, ticket messages, buttons, and system notices in this server.</p>
+              <p class="muted">Custom text you enter in message fields stays as you wrote it.</p>
+              ${select("botLanguage", [
+                { id: "he", label: "עברית" },
+                { id: "en", label: "English" },
+              ], config.botLanguage || "he", "Choose a language")}
+            </div>
             <p class="muted">Debug: Guild ID <strong>${escapeHtml(guildId)}</strong> | Premium <strong>${premium ? "true" : "false"}</strong> | Private Chat <strong>${config.features.editBattles ? "true" : "false"}</strong> | Giveaways <strong>${config.features.giveaways ? "true" : "false"}</strong></p>
             <div class="stat-grid">
               <div class="stat"><strong>${config.features.tickets ? "פעיל" : "כבוי"}</strong><span class="muted">מערכת טיקטים</span></div>
@@ -1699,7 +1719,9 @@ app.post("/guild/:guildId/reroll-giveaway", requireAuth, requireGuildAdmin, imag
     if (message) {
       await message.edit(buildGiveawayMessage(updatedGiveaway)).catch(console.error);
     }
-    await channel.send(`רירול להגרלה **${giveaway.prize}**! הזוכים החדשים: ${newWinners.map((userId) => `<@${userId}>`).join(", ")}`).catch(console.error);
+    await channel.send(botText(guildId,
+      `Reroll for **${giveaway.prize}**! The new winners are: ${newWinners.map((userId) => `<@${userId}>`).join(", ")}`,
+      `רירול להגרלה **${giveaway.prize}**! הזוכים החדשים: ${newWinners.map((userId) => `<@${userId}>`).join(", ")}`)).catch(console.error);
   }
 
   res.send(sendResultPage("רירול בוצע", "נבחר זוכה חדש וההודעה עודכנה בדיסקורד.", guildId, "giveaways"));

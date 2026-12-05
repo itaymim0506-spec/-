@@ -14,6 +14,7 @@ const FEATURE_OVERRIDES_BY_GUILD = {
 };
 
 const DEFAULT_CONFIG = {
+  botLanguage: "he",
   features: {
     verify: true,
     welcome: true,
