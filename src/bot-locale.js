@@ -1,22 +1,20 @@
-const { getGuildConfig } = require("./config-store");
-
-function getBotLanguage(guildId) {
-  return getGuildConfig(guildId).botLanguage === "he" ? "he" : "en";
-}
-
-function botText(guildId, english, hebrew) {
-  return getBotLanguage(guildId) === "he" ? hebrew : english;
+function botText(guildId, english) {
+  return english;
 }
 
 function localizedDefault(guildId, value, englishDefault, hebrewDefault) {
-  if (!value || value === englishDefault || value === hebrewDefault) {
-    return botText(guildId, englishDefault, hebrewDefault);
-  }
-  return value;
+  const text = String(value || "");
+  if (!text || text === englishDefault || text === hebrewDefault) return englishDefault;
+  return englishOnlyText(text, englishDefault);
+}
+
+function englishOnlyText(value, fallback = "") {
+  const text = String(value ?? "");
+  return !text.trim() || /[\u0590-\u05FF]/u.test(text) ? fallback : text;
 }
 
 module.exports = {
   botText,
-  getBotLanguage,
+  englishOnlyText,
   localizedDefault,
 };

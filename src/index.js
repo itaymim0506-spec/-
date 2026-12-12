@@ -36,7 +36,7 @@ const DISCORD_TOKEN = String(process.env.DISCORD_TOKEN || "")
 const { CLIENT_ID } = process.env;
 
 const { getGuildConfig, setGuildConfig } = require("./config-store");
-const { botText, localizedDefault } = require("./bot-locale");
+const { botText, englishOnlyText, localizedDefault } = require("./bot-locale");
 const { getActiveGiveaways, getGiveaway, setGiveaway, updateGiveaway } = require("./giveaway-store");
 const { isPremiumGuild, readPremiumGuildIds } = require("./premium-store");
 const { buildSlashCommands } = require("./slash-commands");
@@ -275,7 +275,7 @@ function getPrivateChatCloseCommand(guildId) {
     .trim()
     .replace(/^!+/, "")
     .toLowerCase();
-  return /^[\p{L}\p{N}_-]{1,32}$/u.test(configuredCommand) ? configuredCommand : "done";
+  return /^[a-z0-9_-]{1,32}$/i.test(configuredCommand) ? configuredCommand : "done";
 }
 
 function hasEveryoneFinished(channel) {
@@ -552,7 +552,7 @@ function buildGiveawayMessage(giveaway) {
 
   const embed = new EmbedBuilder()
     .setColor(ended ? 0x2ecc71 : 0xf1c40f)
-    .setTitle(`🎉 ${giveaway.prize}`)
+    .setTitle(`🎉 ${englishOnlyText(giveaway.prize, "New prize")}`)
     .setDescription(localizedDefault(guildId, giveaway.description, "Click the button to join the giveaway.", "לחצו על הכפתור כדי להשתתף בהגרלה."))
     .addFields(
       { name: bt(guildId, "Winners", "זוכים"), value: String(giveaway.winnerCount || 1), inline: true },
@@ -581,6 +581,7 @@ async function finishGiveaway(giveaway) {
   const channel = guild ? await guild.channels.fetch(giveaway.channelId).catch(() => null) : null;
   if (!channel?.isTextBased()) return;
 
+  const prize = englishOnlyText(giveaway.prize, "New prize");
   const winners = pickWinners(giveaway.participants || [], Number(giveaway.winnerCount || 1));
   const endedGiveaway = {
     ...giveaway,
@@ -597,12 +598,12 @@ async function finishGiveaway(giveaway) {
 
   if (winners.length) {
     await channel.send(bt(giveaway.guildId,
-      `🎉 The **${giveaway.prize}** giveaway has ended! Winners: ${winners.map((userId) => `<@${userId}>`).join(", ")}`,
-      `🎉 ההגרלה על **${giveaway.prize}** הסתיימה! הזוכים: ${winners.map((userId) => `<@${userId}>`).join(", ")}`)).catch(console.error);
+      `🎉 The **${prize}** giveaway has ended! Winners: ${winners.map((userId) => `<@${userId}>`).join(", ")}`,
+      `🎉 The **${prize}** giveaway has ended! Winners: ${winners.map((userId) => `<@${userId}>`).join(", ")}`)).catch(console.error);
   } else {
     await channel.send(bt(giveaway.guildId,
-      `The **${giveaway.prize}** giveaway ended with no participants.`,
-      `ההגרלה על **${giveaway.prize}** הסתיימה, אבל לא היו משתתפים.`)).catch(console.error);
+      `The **${prize}** giveaway ended with no participants.`,
+      `The **${prize}** giveaway ended with no participants.`)).catch(console.error);
   }
 }
 
@@ -675,7 +676,8 @@ async function playNextSong(guildId) {
   queue.player.play(resource);
   queue.connection?.subscribe(queue.player);
 
-  await queue.textChannel?.send(bt(guildId, `Now playing: **${nextSong.title}**`, `מנגן עכשיו: **${nextSong.title}**`)).catch(console.error);
+  const safeTitle = englishOnlyText(nextSong.title, "Track");
+  await queue.textChannel?.send(bt(guildId, `Now playing: **${safeTitle}**`, `Now playing: **${safeTitle}**`)).catch(console.error);
 }
 
 async function ensureMusicConnection(interaction, queue) {
@@ -739,18 +741,20 @@ async function handleMusicCommand(interaction) {
     queue.songs.push(song);
     if (!queue.current && queue.player.state.status !== AudioPlayerStatus.Playing) {
       await playNextSong(interaction.guild.id);
-      await interaction.editReply(bt(interaction.guild.id, `Now playing: **${song.title}**`, `התחלתי לנגן: **${song.title}**`));
+      const safeTitle = englishOnlyText(song.title, "Track");
+      await interaction.editReply(bt(interaction.guild.id, `Now playing: **${safeTitle}**`, `Now playing: **${safeTitle}**`));
     } else {
-      await interaction.editReply(bt(interaction.guild.id, `Added to the queue: **${song.title}**`, `הוספתי לתור: **${song.title}**`));
+      const safeTitle = englishOnlyText(song.title, "Track");
+      await interaction.editReply(bt(interaction.guild.id, `Added to the queue: **${safeTitle}**`, `Added to the queue: **${safeTitle}**`));
     }
     return;
   }
 
   if (subcommand === "queue") {
     const current = queue.current
-      ? bt(interaction.guild.id, `Now playing: **${queue.current.title}**`, `עכשיו: **${queue.current.title}**`)
+      ? bt(interaction.guild.id, `Now playing: **${englishOnlyText(queue.current.title, "Track")}**`, `Now playing: **${englishOnlyText(queue.current.title, "Track")}**`)
       : bt(interaction.guild.id, "Nothing is playing right now.", "לא מתנגן כלום כרגע.");
-    const songs = queue.songs.slice(0, 10).map((song, index) => `${index + 1}. ${song.title}`).join("\n")
+    const songs = queue.songs.slice(0, 10).map((song, index) => `${index + 1}. ${englishOnlyText(song.title, "Track")}`).join("\n")
       || bt(interaction.guild.id, "The queue is empty.", "התור ריק.");
     await interaction.reply({ content: `${current}\n\n${songs}`, flags: 64 });
     return;
@@ -1279,8 +1283,8 @@ client.on(Events.MessageCreate, async (message) => {
       }
     } else {
       await message.reply(bt(message.guild.id,
-        `Marked you as finished. Waiting for the other user to type \`${isPrivateChat ? privateChatCloseCommand : message.content.trim()}\`.`,
-        `סימנתי שסיימת. מחכים למשתמש השני שיכתוב \`${isPrivateChat ? privateChatCloseCommand : message.content.trim()}\`.`)).catch(console.error);
+        `Marked you as finished. Waiting for the other user to type \`${isPrivateChat ? privateChatCloseCommand : "!done"}\`.`,
+        `Marked you as finished. Waiting for the other user to type \`${isPrivateChat ? privateChatCloseCommand : "!done"}\`.`)).catch(console.error);
     }
     return;
   }

@@ -14,7 +14,7 @@ const FEATURE_OVERRIDES_BY_GUILD = {
 };
 
 const DEFAULT_CONFIG = {
-  botLanguage: "he",
+  botLanguage: "en",
   features: {
     verify: true,
     welcome: true,
@@ -118,6 +118,7 @@ function getGuildConfig(guildId) {
   const config = {
     ...DEFAULT_CONFIG,
     ...savedConfig,
+    botLanguage: "en",
     features: {
       ...DEFAULT_CONFIG.features,
       ...(savedConfig.features || {}),
