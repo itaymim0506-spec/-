@@ -72,6 +72,9 @@ const PRIVATE_CHAT_INVITATIONS_BUTTON_ID = "private_chat_invitations";
 const PRIVATE_CHAT_ACCEPT_PREFIX = "private_chat_accept:";
 const PRIVATE_CHAT_DECLINE_PREFIX = "private_chat_decline:";
 const PRIVATE_CHAT_USER_SELECT_ID = "private_chat_user_select";
+const PRIVATE_CHAT_CHOOSE_VIDEO_PREFIX = "private_chat_choose_video:";
+const PRIVATE_CHAT_VIDEO_SELECT_PREFIX = "private_chat_video_select:";
+const PRIVATE_CHAT_VIDEO_PAGE_PREFIX = "private_chat_video_page:";
 const GIVEAWAY_JOIN_PREFIX = "giveaway_join_";
 const EDIT_BATTLE_IMAGE_PATH = path.join(
   process.env.USERPROFILE || "C:\\Users\\איתי",
@@ -98,6 +101,8 @@ client.on(Events.Error, (error) => {
 const privateChatInvites = new Map();
 const randomPrivateChatQueues = new Map();
 const finishVotesByChannel = new Map();
+const privateChatBattleSessions = new Map();
+const privateChatBattleStarting = new Set();
 const closingChannels = new Set();
 const spamBuckets = new Map();
 const musicQueues = new Map();
@@ -265,6 +270,14 @@ function getFinishRequiredUserIds(channel) {
   return [];
 }
 
+function getPrivateChatCloseCommand(guildId) {
+  const configuredCommand = String(getGuildConfig(guildId).privateChatCloseCommand || "done")
+    .trim()
+    .replace(/^!+/, "")
+    .toLowerCase();
+  return /^[\p{L}\p{N}_-]{1,32}$/u.test(configuredCommand) ? configuredCommand : "done";
+}
+
 function hasEveryoneFinished(channel) {
   const requiredUserIds = getFinishRequiredUserIds(channel);
   const finishVotes = finishVotesByChannel.get(channel.id);
@@ -284,6 +297,94 @@ async function fetchAllMessages(channel) {
   }
 
   return messages.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+}
+
+function isPrivateChatVideoUrl(rawUrl) {
+  try {
+    if (/\.(?:mp4|mov|webm|mkv|avi|m4v|mpeg|mpg)$/i.test(String(rawUrl))) return true;
+    const url = new URL(rawUrl);
+    if (!['http:', 'https:'].includes(url.protocol)) return false;
+    if (/\.(?:mp4|mov|webm|mkv|avi|m4v|mpeg|mpg)(?:$|[?#])/i.test(url.pathname + url.search)) return true;
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    return ['youtube.com', 'youtu.be', 'tiktok.com', 'instagram.com', 'twitch.tv', 'vimeo.com', 'streamable.com', 'medal.tv', 'reddit.com', 'x.com', 'twitter.com']
+      .some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
+}
+
+function collectPrivateChatVideos(messages) {
+  const videos = [];
+  const seenUrls = new Set();
+  const addVideo = (url, label, authorId) => {
+    if (!url || seenUrls.has(url)) return;
+    seenUrls.add(url);
+    videos.push({ id: String(videos.length), url, label: label.slice(0, 100), authorId });
+  };
+
+  for (const message of messages) {
+    if (message.author?.bot) continue;
+    const authorLabel = message.member?.displayName || message.author?.globalName || message.author?.username || 'User';
+    for (const attachment of message.attachments?.values?.() || []) {
+      const isVideo = String(attachment.contentType || '').toLowerCase().startsWith('video/')
+        || isPrivateChatVideoUrl(attachment.url || '')
+        || isPrivateChatVideoUrl(attachment.name || '');
+      if (isVideo && attachment.url) {
+        addVideo(attachment.url, `${authorLabel} — ${attachment.name || 'video'}`, message.author.id);
+      }
+    }
+
+    const messageUrls = [
+      ...(message.content?.match(/https?:\/\/[^\s<>]+/gi) || []).map((url) => url.replace(/[),.!?]+$/g, '')),
+      ...(message.embeds || []).flatMap((embed) => [embed.url, embed.video?.url].filter(Boolean)),
+    ];
+    for (const url of messageUrls) {
+      if (!isPrivateChatVideoUrl(url)) continue;
+      let hostLabel = url;
+      try { hostLabel = new URL(url).hostname.replace(/^www\./, ''); } catch {}
+      addVideo(url, `${authorLabel} — ${hostLabel}`, message.author.id);
+    }
+  }
+
+  return videos;
+}
+
+function buildPrivateChatVideoSelectionComponents(session, userId, requestedPage = 0) {
+  const otherUserId = session.participants.find((participantId) => participantId !== userId);
+  const alreadyChosenVideoId = session.selections[otherUserId];
+  const availableVideos = session.videos.filter((video) => video.id !== alreadyChosenVideoId);
+  const pageSize = 25;
+  const pageCount = Math.max(1, Math.ceil(availableVideos.length / pageSize));
+  const page = Math.max(0, Math.min(requestedPage, pageCount - 1));
+  const options = availableVideos.slice(page * pageSize, (page + 1) * pageSize).map((video) => ({
+    label: video.label,
+    description: video.url.slice(0, 100),
+    value: video.id,
+  }));
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(`${PRIVATE_CHAT_VIDEO_SELECT_PREFIX}${session.channelId}:${userId}:${page}`)
+    .setPlaceholder(botText(session.guildId, 'Choose your edit', 'בחרו את האדיט שלכם'))
+    .setMinValues(1)
+    .setMaxValues(1)
+    .addOptions(options);
+  const rows = [new ActionRowBuilder().addComponents(menu)];
+
+  if (pageCount > 1) {
+    rows.push(new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${PRIVATE_CHAT_VIDEO_PAGE_PREFIX}${session.channelId}:${userId}:${page - 1}`)
+        .setLabel(botText(session.guildId, 'Previous', 'הקודם'))
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(page === 0),
+      new ButtonBuilder()
+        .setCustomId(`${PRIVATE_CHAT_VIDEO_PAGE_PREFIX}${session.channelId}:${userId}:${page + 1}`)
+        .setLabel(botText(session.guildId, 'Next', 'הבא'))
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(page >= pageCount - 1),
+    ));
+  }
+
+  return rows;
 }
 
 function messageToTranscriptLine(message) {
@@ -343,6 +444,8 @@ async function scheduleChannelClose(channel, reason) {
   await channel.send(reason).catch(console.error);
   setTimeout(() => {
     finishVotesByChannel.delete(channel.id);
+    privateChatBattleSessions.delete(channel.id);
+    privateChatBattleStarting.delete(channel.id);
     closingChannels.delete(channel.id);
     channel.delete("Both users finished").catch(console.error);
   }, 5000);
@@ -897,16 +1000,17 @@ async function createPrivateChatChannel(guild, parentId, firstUserId, secondUser
 
   if (!privateChannel) return null;
 
+  const closeCommand = `!${getPrivateChatCloseCommand(guild.id)}`;
   const embed = new EmbedBuilder()
     .setColor(0x8b2cff)
     .setTitle(random ? bt(guild.id, "Random Private Chat", "שיחה פרטית אקראית") : bt(guild.id, "Private Chat Opened", "השיחה הפרטית נפתחה"))
     .setDescription(random
       ? bt(guild.id,
-        `<@${firstUserId}> and <@${secondUserId}> were matched randomly. Only you two can see and write in this room.\n\nTo close it automatically, both users must type \`!done\`.`,
-        `<@${firstUserId}> ו־<@${secondUserId}> הותאמתם באופן אקראי. רק שניכם יכולים לראות ולכתוב בחדר הזה.\n\nכדי לסגור אותו אוטומטית, שניכם צריכים לכתוב \`!סיימתי\`.`)
+        `<@${firstUserId}> and <@${secondUserId}> were matched randomly. Only you two can see and write in this room.\n\nTo close it automatically, both users must type \`${closeCommand}\`.`,
+        `<@${firstUserId}> ו־<@${secondUserId}> הותאמתם באופן אקראי. רק שניכם יכולים לראות ולכתוב בחדר הזה.\n\nכדי לסגור אותו אוטומטית, שניכם צריכים לכתוב \`${closeCommand}\`.`)
       : bt(guild.id,
-        `<@${firstUserId}> and <@${secondUserId}>, the invitation was accepted. Only you two can see and write in this room.\n\nTo close it automatically, both users must type \`!done\`.`,
-        `<@${firstUserId}> ו־<@${secondUserId}>, ההזמנה אושרה. רק שניכם יכולים לראות ולכתוב בחדר הזה.\n\nכדי לסגור אותו אוטומטית, שניכם צריכים לכתוב \`!סיימתי\`.`))
+        `<@${firstUserId}> and <@${secondUserId}>, the invitation was accepted. Only you two can see and write in this room.\n\nTo close it automatically, both users must type \`${closeCommand}\`.`,
+        `<@${firstUserId}> ו־<@${secondUserId}>, ההזמנה אושרה. רק שניכם יכולים לראות ולכתוב בחדר הזה.\n\nכדי לסגור אותו אוטומטית, שניכם צריכים לכתוב \`${closeCommand}\`.`))
     .setTimestamp();
 
   await privateChannel.send({
@@ -915,6 +1019,151 @@ async function createPrivateChatChannel(guild, parentId, firstUserId, secondUser
   });
 
   return privateChannel;
+}
+
+function buildPrivateChatChooseVideoRow(session) {
+  return new ActionRowBuilder().addComponents(session.participants.map((userId) => {
+    const label = `${botText(session.guildId, "Choose", "בחרו")} ${session.participantLabels[userId]}`.slice(0, 80);
+    return new ButtonBuilder()
+      .setCustomId(`${PRIVATE_CHAT_CHOOSE_VIDEO_PREFIX}${userId}`)
+      .setLabel(label)
+      .setStyle(ButtonStyle.Primary);
+  }));
+}
+
+async function startPrivateChatBattleVote(channel) {
+  if (privateChatBattleSessions.has(channel.id) || privateChatBattleStarting.has(channel.id)) return;
+  const participants = getEditBattleUserIds(channel);
+  if (participants.length !== 2) return;
+
+  privateChatBattleStarting.add(channel.id);
+  try {
+    const { privateChatResultsChannelId } = getGuildConfig(channel.guild.id);
+    if (!privateChatResultsChannelId) {
+      await channel.send(bt(channel.guild.id,
+        "The server admin must choose a battle poll channel in the website before this room can close. After saving, both users should type the close command again.",
+        "מנהל השרת צריך לבחור באתר חדר לסקר הקרב לפני שאפשר לסגור את החדר. אחרי השמירה, שניכם צריכים לכתוב שוב את פקודת הסגירה."));
+      finishVotesByChannel.delete(channel.id);
+      return;
+    }
+
+    const pollChannel = await channel.guild.channels.fetch(privateChatResultsChannelId).catch(() => null);
+    if (!pollChannel?.isTextBased() || typeof pollChannel.send !== "function") {
+      await channel.send(bt(channel.guild.id,
+        "The selected battle poll channel is unavailable. Ask a server admin to choose a text channel in the website; then both users should type the close command again.",
+        "חדר סקר הקרב שנבחר לא זמין. בקשו ממנהל השרת לבחור באתר חדר טקסט אחר, ואז שניכם צריכים לכתוב שוב את פקודת הסגירה."));
+      finishVotesByChannel.delete(channel.id);
+      return;
+    }
+
+    const videos = collectPrivateChatVideos(await fetchAllMessages(channel));
+    if (videos.length < 2) {
+      await channel.send(bt(channel.guild.id,
+        "At least two video links or video files must be posted here before the battle can be closed. Send the edits, then both users should type the close command again.",
+        "צריך לשלוח כאן לפחות שני סרטונים או קישורים לסרטונים לפני סגירת הקרב. שלחו את האדיטים, ואז שניכם צריכים לכתוב שוב את פקודת הסגירה."));
+      finishVotesByChannel.delete(channel.id);
+      return;
+    }
+
+    const members = await Promise.all(participants.map((userId) => channel.guild.members.fetch(userId).catch(() => null)));
+    const participantLabels = Object.fromEntries(participants.map((userId, index) => {
+      const member = members[index];
+      return [userId, member?.displayName || member?.user?.username || `Player ${index + 1}`];
+    }));
+    const session = {
+      guildId: channel.guild.id,
+      channelId: channel.id,
+      resultsChannelId: pollChannel.id,
+      participants,
+      participantLabels,
+      videos,
+      selections: {},
+      pollSending: false,
+      pollSent: false,
+    };
+    privateChatBattleSessions.set(channel.id, session);
+
+    await channel.send({
+      content: bt(channel.guild.id,
+        "Both users are done. Each person must use the button with their name and privately choose their own edit. You must choose different videos; this room will stay open until both choices are valid.",
+        "שניכם סיימתם. כל אחד צריך ללחוץ על הכפתור עם השם שלו ולבחור בפרטי את האדיט שלו. חייבים לבחור שני סרטונים שונים; החדר יישאר פתוח עד ששתי הבחירות יהיו תקינות."),
+      components: [buildPrivateChatChooseVideoRow(session)],
+    });
+  } catch (error) {
+    console.error("Could not start private chat battle vote:", error);
+    privateChatBattleSessions.delete(channel.id);
+    finishVotesByChannel.delete(channel.id);
+    await channel.send(bt(channel.guild.id,
+      "I could not start the battle vote. Check the bot permissions and the configured poll channel, then both users can type the close command again.",
+      "לא הצלחתי להתחיל את סקר הקרב. בדקו את הרשאות הבוט ואת חדר הסקר שנבחר, ואז שניכם יכולים לכתוב שוב את פקודת הסגירה.")).catch(console.error);
+  } finally {
+    privateChatBattleStarting.delete(channel.id);
+  }
+}
+
+async function publishPrivateChatBattlePoll(session, guild) {
+  if (session.pollSent || session.pollSending) return false;
+  session.pollSending = true;
+
+  try {
+    const updatedResultsChannelId = getGuildConfig(session.guildId).privateChatResultsChannelId;
+    if (updatedResultsChannelId) session.resultsChannelId = updatedResultsChannelId;
+    const pollChannel = await guild.channels.fetch(session.resultsChannelId).catch(() => null);
+    if (!pollChannel?.isTextBased() || typeof pollChannel.send !== "function") {
+      throw new Error("The configured battle poll channel is not available.");
+    }
+
+    const selectedVideos = session.participants.map((userId) => ({
+      userId,
+      video: session.videos.find((candidate) => candidate.id === session.selections[userId]),
+    }));
+    if (selectedVideos.some((entry) => !entry.video)) throw new Error("Both participants must choose a video.");
+    if (selectedVideos[0].video.id === selectedVideos[1].video.id) throw new Error("Participants must choose different videos.");
+
+    const intro = bt(session.guildId,
+      `Battle vote: <@${session.participants[0]}> vs <@${session.participants[1]}>. Vote for the winner below.`,
+      `סקר הקרב: <@${session.participants[0]}> מול <@${session.participants[1]}>. הצביעו למנצח למטה.`);
+    const videoLines = selectedVideos.map(({ userId, video }) =>
+      `${botText(session.guildId, "Edit chosen by", "האדיט שנבחר על ידי")} <@${userId}>:\n${video.url}`);
+    let pollContent = `${intro}\n\n${videoLines.join("\n\n")}`;
+    if (pollContent.length > 1950) {
+      for (const videoLine of videoLines) {
+        await pollChannel.send({ content: videoLine, allowedMentions: { users: [] } });
+      }
+      pollContent = intro;
+    }
+
+    const answerLabels = session.participants.map((userId, index) =>
+      `${index + 1}. ${session.participantLabels[userId]}`.slice(0, 55));
+    await pollChannel.send({
+      content: pollContent,
+      poll: {
+        question: { text: botText(session.guildId, "Who won this battle?", "מי ניצח בקרב הזה?") },
+        answers: answerLabels.map((text) => ({ text })),
+        duration: 24,
+        allowMultiselect: false,
+      },
+      allowedMentions: { users: session.participants },
+    });
+
+    session.pollSent = true;
+    const privateChannel = await guild.channels.fetch(session.channelId).catch(() => null);
+    if (privateChannel) {
+      await scheduleChannelClose(privateChannel, bt(session.guildId,
+        "Both edit choices were confirmed and the winner poll was posted. This room will close in 5 seconds.",
+        "שתי בחירות האדיטים אושרו וסקר המנצח פורסם. החדר ייסגר בעוד 5 שניות."));
+    }
+    return true;
+  } catch (error) {
+    console.error("Could not post private chat battle poll:", error);
+    const privateChannel = await guild.channels.fetch(session.channelId).catch(() => null);
+    await privateChannel?.send(bt(session.guildId,
+      "I could not post the poll. The room will stay open. Ask an admin to check the selected channel and bot permissions, then type the close command again to retry.",
+      "לא הצלחתי לפרסם את הסקר ולכן החדר יישאר פתוח. בקשו ממנהל לבדוק את חדר הסקר ואת הרשאות הבוט, ואז כתבו שוב את פקודת הסגירה כדי לנסות מחדש.")).catch(console.error);
+    return false;
+  } finally {
+    session.pollSending = false;
+  }
 }
 
 async function sendFreshPanels(guild, channel) {
@@ -995,7 +1244,15 @@ client.on(Events.GuildMemberAdd, async (member) => {
 client.on(Events.MessageCreate, async (message) => {
   if (await handleModeration(message)) return;
 
-  if (!message.author.bot && ["!סיימתי", "!done"].includes(message.content.trim().toLowerCase())) {
+  const isPrivateChat = getEditBattleUserIds(message.channel).length === 2;
+  const privateChatCloseCommand = isPrivateChat && message.guild
+    ? `!${getPrivateChatCloseCommand(message.guild.id)}`
+    : "";
+  const normalizedMessage = message.content.trim().toLowerCase();
+  const isCloseCommand = isPrivateChat
+    ? normalizedMessage === privateChatCloseCommand
+    : ["!סיימתי", "!done"].includes(normalizedMessage);
+  if (!message.author.bot && isCloseCommand) {
     const requiredUserIds = getFinishRequiredUserIds(message.channel);
     if (!requiredUserIds.includes(message.author.id)) return;
 
@@ -1004,13 +1261,26 @@ client.on(Events.MessageCreate, async (message) => {
     finishVotesByChannel.set(message.channel.id, finishVotes);
 
     if (requiredUserIds.every((userId) => finishVotes.has(userId))) {
-      await scheduleChannelClose(message.channel, bt(message.guild.id,
-        "Both users typed `!done`. This room will close automatically in 5 seconds.",
-        "שני המשתמשים כתבו `!סיימתי`. החדר ייסגר אוטומטית בעוד 5 שניות."));
+      if (isPrivateChat) {
+        const battleSession = privateChatBattleSessions.get(message.channel.id);
+        if (!battleSession) {
+          await startPrivateChatBattleVote(message.channel);
+        } else if (battleSession.participants.every((userId) => battleSession.selections[userId])) {
+          await publishPrivateChatBattlePoll(battleSession, message.guild);
+        } else {
+          await message.reply(bt(message.guild.id,
+            "Choose your video using the button above. The room cannot close until both users choose different videos.",
+            "בחרו את הסרטון שלכם באמצעות הכפתור שמעל. אי אפשר לסגור את החדר עד ששניכם תבחרו סרטונים שונים.")).catch(console.error);
+        }
+      } else {
+        await scheduleChannelClose(message.channel, bt(message.guild.id,
+          "Both users typed the close command. This room will close automatically in 5 seconds.",
+          "שני המשתמשים כתבו את פקודת הסגירה. החדר ייסגר אוטומטית בעוד 5 שניות."));
+      }
     } else {
       await message.reply(bt(message.guild.id,
-        "Marked you as finished. Waiting for the other user to type `!done`.",
-        "סימנתי שסיימת. מחכים למשתמש השני שיכתוב `!סיימתי`." )).catch(console.error);
+        `Marked you as finished. Waiting for the other user to type \`${isPrivateChat ? privateChatCloseCommand : message.content.trim()}\`.`,
+        `סימנתי שסיימת. מחכים למשתמש השני שיכתוב \`${isPrivateChat ? privateChatCloseCommand : message.content.trim()}\`.`)).catch(console.error);
     }
     return;
   }
@@ -1328,6 +1598,83 @@ client.on(Events.InteractionCreate, async (interaction) => {
         `ההזמנה נשלחה אל <@${targetId}>. הוא יכול לפתוח את **ההזמנות שלי** בפאנל Private Chat ולאשר או לדחות אותה.`),
       flags: 64,
     });
+    return;
+  }
+
+  if (interaction.isButton() && interaction.customId.startsWith(PRIVATE_CHAT_CHOOSE_VIDEO_PREFIX)) {
+    const requestedUserId = interaction.customId.slice(PRIVATE_CHAT_CHOOSE_VIDEO_PREFIX.length);
+    const session = privateChatBattleSessions.get(interaction.channelId);
+    if (!session || session.pollSent || !session.participants.includes(interaction.user.id)) {
+      await interaction.reply({ content: bt(interaction.guild.id, "This battle selection is no longer available.", "בחירת הסרטון לקרב הזה כבר לא זמינה."), flags: 64 });
+      return;
+    }
+    if (requestedUserId !== interaction.user.id) {
+      await interaction.reply({ content: bt(interaction.guild.id, "Use the button with your own name.", "צריך ללחוץ על הכפתור עם השם שלך."), flags: 64 });
+      return;
+    }
+    if (session.selections[requestedUserId]) {
+      await interaction.reply({ content: bt(interaction.guild.id, "Your choice is saved. The other participant still needs to choose.", "הבחירה שלך נשמרה. המשתתף השני עדיין צריך לבחור."), flags: 64 });
+      return;
+    }
+    await interaction.reply({
+      content: bt(interaction.guild.id, "Choose your edit. Videos already selected by the other participant are excluded.", "בחרו את האדיט שלכם. סרטון שהמשתתף השני כבר בחר לא יופיע באפשרויות."),
+      components: buildPrivateChatVideoSelectionComponents(session, requestedUserId),
+      flags: 64,
+    });
+    return;
+  }
+
+  if (interaction.isButton() && interaction.customId.startsWith(PRIVATE_CHAT_VIDEO_PAGE_PREFIX)) {
+    const [channelId, userId, pageValue] = interaction.customId.slice(PRIVATE_CHAT_VIDEO_PAGE_PREFIX.length).split(":");
+    const session = privateChatBattleSessions.get(channelId);
+    if (!session || session.pollSent || interaction.channelId !== channelId || interaction.user.id !== userId) {
+      await interaction.reply({ content: bt(interaction.guild.id, "This video list is no longer available.", "רשימת הסרטונים כבר לא זמינה."), flags: 64 });
+      return;
+    }
+    await interaction.update({
+      content: bt(interaction.guild.id, "Choose your edit. Videos already selected by the other participant are excluded.", "בחרו את האדיט שלכם. סרטון שהמשתתף השני כבר בחר לא יופיע באפשרויות."),
+      components: buildPrivateChatVideoSelectionComponents(session, userId, Number(pageValue)),
+    });
+    return;
+  }
+
+  if (interaction.isStringSelectMenu() && interaction.customId.startsWith(PRIVATE_CHAT_VIDEO_SELECT_PREFIX)) {
+    const [channelId, userId] = interaction.customId.slice(PRIVATE_CHAT_VIDEO_SELECT_PREFIX.length).split(":");
+    const session = privateChatBattleSessions.get(channelId);
+    if (!session || session.pollSent || interaction.channelId !== channelId || interaction.user.id !== userId || !session.participants.includes(userId)) {
+      await interaction.reply({ content: bt(interaction.guild.id, "This video selection is no longer available.", "בחירת הסרטון כבר לא זמינה."), flags: 64 });
+      return;
+    }
+    if (session.selections[userId]) {
+      await interaction.update({ content: bt(interaction.guild.id, "Your choice is already saved.", "הבחירה שלך כבר נשמרה."), components: [] });
+      return;
+    }
+
+    const selectedVideoId = interaction.values[0];
+    const otherUserId = session.participants.find((participantId) => participantId !== userId);
+    if (session.selections[otherUserId] === selectedVideoId) {
+      await interaction.update({
+        content: bt(interaction.guild.id, "That video was already chosen by the other participant. Choose a different one.", "המשתתף השני כבר בחר את הסרטון הזה. בחרו סרטון אחר."),
+        components: buildPrivateChatVideoSelectionComponents(session, userId),
+      });
+      return;
+    }
+
+    const selectedVideo = session.videos.find((video) => video.id === selectedVideoId);
+    if (!selectedVideo) {
+      await interaction.update({ content: bt(interaction.guild.id, "That video is not available. Open the list again and choose another.", "הסרטון הזה לא זמין. פתחו שוב את הרשימה ובחרו סרטון אחר."), components: [] });
+      return;
+    }
+
+    session.selections[userId] = selectedVideoId;
+    await interaction.update({
+      content: bt(interaction.guild.id, "Your edit was saved privately. The battle room stays open until the other participant chooses a different video.", "האדיט שלך נשמר בפרטי. חדר הקרב יישאר פתוח עד שהמשתתף השני יבחר סרטון אחר."),
+      components: [],
+    });
+
+    if (session.participants.every((participantId) => session.selections[participantId])) {
+      await publishPrivateChatBattlePoll(session, interaction.guild);
+    }
     return;
   }
 

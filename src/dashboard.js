@@ -380,6 +380,7 @@ function applyPlanLimits(guildId, config) {
     welcomeImageUrl: "",
     privateChatPanelTitle: DEFAULT_CONFIG.privateChatPanelTitle,
     privateChatPanelDescription: DEFAULT_CONFIG.privateChatPanelDescription,
+    privateChatResultsChannelId: "",
     privateChatPanelColor: DEFAULT_CONFIG.privateChatPanelColor,
     privateChatButtonLabel: DEFAULT_CONFIG.privateChatButtonLabel,
     privateChatButtonStyle: DEFAULT_CONFIG.privateChatButtonStyle,
@@ -473,6 +474,15 @@ function buildGuildConfigFromBody(body, files = {}, guildId = "") {
     editBattlePanelChannelId: keepExistingWhenBlank(body.editBattlePanelChannelId, existingConfig.editBattlePanelChannelId),
     privateChatPanelTitle: premium ? englishText(trimField(body.privateChatPanelTitle)).slice(0, 256) : DEFAULT_CONFIG.privateChatPanelTitle,
     privateChatPanelDescription: premium ? englishText(trimField(body.privateChatPanelDescription)).slice(0, 4096) : DEFAULT_CONFIG.privateChatPanelDescription,
+    privateChatCloseCommand: (() => {
+      const command = trimField(body.privateChatCloseCommand || existingConfig.privateChatCloseCommand || DEFAULT_CONFIG.privateChatCloseCommand)
+        .replace(/^!+/, "")
+        .toLowerCase();
+      return premium && /^[\p{L}\p{N}_-]{1,32}$/u.test(command)
+        ? command
+        : (existingConfig.privateChatCloseCommand || DEFAULT_CONFIG.privateChatCloseCommand);
+    })(),
+    privateChatResultsChannelId: premium ? trimField(body.privateChatResultsChannelId) : "",
     privateChatPanelColor: premium ? trimField(body.privateChatPanelColor) : DEFAULT_CONFIG.privateChatPanelColor,
     privateChatButtonLabel: premium ? englishText(trimField(body.privateChatButtonLabel)).slice(0, 80) : DEFAULT_CONFIG.privateChatButtonLabel,
     privateChatButtonStyle: premium && ["primary", "secondary", "success", "danger"].includes(body.privateChatButtonStyle)
@@ -1270,6 +1280,8 @@ app.get("/guild/:guildId", requireAuth, requireGuildAdmin, async (req, res) => {
 
   const categoryOptions = getCategoryOptions(guild);
   const textChannelOptions = getTextChannelOptions(guild);
+  const battlePollChannelOptions = textChannelOptions.filter((option) =>
+    guild.channels.cache.get(option.id)?.type === ChannelType.GuildText);
   const roleOptions = getRoleOptions(guild);
   const endedGiveaways = premium ? Object.values(readGiveaways())
     .filter((giveaway) => giveaway.guildId === guildId && giveaway.ended)
@@ -1535,6 +1547,12 @@ app.get("/guild/:guildId", requireAuth, requireGuildAdmin, async (req, res) => {
             ${textInput("privateChatPanelTitle", config.privateChatPanelTitle, "Private Chat")}
             <label>תיאור ההודעה</label>
             ${textArea("privateChatPanelDescription", config.privateChatPanelDescription, "הסבר למשתמשים כיצד לפתוח שיחה פרטית.")}
+            <label>מילת סגירה לצ׳אט הפרטי (בלי סימן !)</label>
+            ${textInput("privateChatCloseCommand", config.privateChatCloseCommand, "done")}
+            <p class="muted">הבוט יסגור את החדר רק אחרי ששני המשתמשים יכתבו ! ואחריו את אותה מילה. לדוגמה: !done</p>
+            <label>החדר שבו יפורסם סקר התוצאות</label>
+            ${select("privateChatResultsChannelId", battlePollChannelOptions, config.privateChatResultsChannelId, "בחר חדר לסקר הקרב")}
+            <p class="muted">לאחר ששני המשתתפים יבחרו סרטונים שונים, הבוט יפרסם כאן הצבעה על מי ניצח. לבוט נדרשות בחדר הרשאות Send Messages ו־Send Polls.</p>
             <label>צבע ההודעה</label>
             ${colorInput("privateChatPanelColor", config.privateChatPanelColor)}
             <label>טקסט הכפתור</label>

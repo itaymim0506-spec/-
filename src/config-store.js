@@ -71,6 +71,8 @@ const DEFAULT_CONFIG = {
   editBattlePanelChannelId: "1504184944283488328",
   privateChatPanelTitle: "Private Chat",
   privateChatPanelDescription: "Click the button, choose the person you want to invite, and ask them to invite you back. A private room opens only when both users invite each other.",
+  privateChatCloseCommand: "done",
+  privateChatResultsChannelId: "",
   privateChatPanelColor: "#8b2cff",
   privateChatButtonLabel: "Start Private Chat",
   privateChatButtonStyle: "primary",
