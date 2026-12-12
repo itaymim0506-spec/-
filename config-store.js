@@ -14,7 +14,7 @@ const FEATURE_OVERRIDES_BY_GUILD = {
 };
 
 const DEFAULT_CONFIG = {
-  botLanguage: "he",
+  botLanguage: "en",
   features: {
     verify: true,
     welcome: true,
@@ -72,6 +72,7 @@ const DEFAULT_CONFIG = {
   privateChatPanelTitle: "Private Chat",
   privateChatPanelDescription: "Click the button, choose the person you want to invite, and ask them to invite you back. A private room opens only when both users invite each other.",
   privateChatCloseCommand: "done",
+  privateChatResultsChannelId: "",
   privateChatPanelColor: "#8b2cff",
   privateChatButtonLabel: "Start Private Chat",
   privateChatButtonStyle: "primary",
@@ -117,6 +118,7 @@ function getGuildConfig(guildId) {
   const config = {
     ...DEFAULT_CONFIG,
     ...savedConfig,
+    botLanguage: "en",
     features: {
       ...DEFAULT_CONFIG.features,
       ...(savedConfig.features || {}),

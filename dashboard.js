@@ -16,7 +16,7 @@ const {
   StringSelectMenuBuilder,
 } = require("discord.js");
 const { DEFAULT_CONFIG, getGuildConfig, setGuildConfig } = require("./config-store");
-const { botText, localizedDefault } = require("./bot-locale");
+const { botText, englishOnlyText, localizedDefault } = require("./bot-locale");
 const { getGiveaway, readGiveaways, setGiveaway } = require("./giveaway-store");
 const { isPremiumGuild } = require("./premium-store");
 
@@ -380,6 +380,7 @@ function applyPlanLimits(guildId, config) {
     welcomeImageUrl: "",
     privateChatPanelTitle: DEFAULT_CONFIG.privateChatPanelTitle,
     privateChatPanelDescription: DEFAULT_CONFIG.privateChatPanelDescription,
+    privateChatResultsChannelId: "",
     privateChatPanelColor: DEFAULT_CONFIG.privateChatPanelColor,
     privateChatButtonLabel: DEFAULT_CONFIG.privateChatButtonLabel,
     privateChatButtonStyle: DEFAULT_CONFIG.privateChatButtonStyle,
@@ -431,6 +432,10 @@ function englishText(value) {
   return ENGLISH_TEXT.get(trimmedValue) || rawValue;
 }
 
+function englishBotText(value, fallback = "") {
+  return englishOnlyText(englishText(value), fallback);
+}
+
 function buildGuildConfigFromBody(body, files = {}, guildId = "") {
   const premium = isPremiumGuild(guildId);
   const existingConfig = getGuildConfig(guildId);
@@ -445,12 +450,12 @@ function buildGuildConfigFromBody(body, files = {}, guildId = "") {
       moderation: Boolean(body.featureModeration),
       music: Boolean(body.featureMusic),
     },
-    botLanguage: body.botLanguage === "en" ? "en" : "he",
+    botLanguage: "en",
     ticketCategoryId: keepExistingWhenBlank(body.ticketCategoryId, existingConfig.ticketCategoryId),
     ticketOpenRoleId: keepExistingWhenBlank(body.ticketOpenRoleId, existingConfig.ticketOpenRoleId),
     ticketPanelChannelId: keepExistingWhenBlank(body.ticketPanelChannelId, existingConfig.ticketPanelChannelId),
-    ticketPanelTitle: englishText(trimField(body.ticketPanelTitle)),
-    ticketPanelDescription: englishText(trimField(body.ticketPanelDescription)),
+    ticketPanelTitle: englishBotText(trimField(body.ticketPanelTitle), DEFAULT_CONFIG.ticketPanelTitle),
+    ticketPanelDescription: englishBotText(trimField(body.ticketPanelDescription), DEFAULT_CONFIG.ticketPanelDescription),
     ticketPanelImageUrl: uploadedImageUrl(files, "ticketPanelImageFile", body.ticketPanelImageUrl),
     ticketPanelDisplayMode: ["buttons", "select"].includes(body.ticketPanelDisplayMode)
       ? body.ticketPanelDisplayMode
@@ -461,49 +466,50 @@ function buildGuildConfigFromBody(body, files = {}, guildId = "") {
     staffRoleIds: parseIds(body.staffRoleIds),
     verifiedRoleId: keepExistingWhenBlank(body.verifiedRoleId, existingConfig.verifiedRoleId),
     verifyPanelChannelId: keepExistingWhenBlank(body.verifyPanelChannelId, existingConfig.verifyPanelChannelId),
-    verifyText: englishText(trimField(body.verifyText)),
-    verifyButtonLabel: englishText(trimField(body.verifyButtonLabel)),
+    verifyText: englishBotText(trimField(body.verifyText), DEFAULT_CONFIG.verifyText),
+    verifyButtonLabel: englishBotText(trimField(body.verifyButtonLabel), DEFAULT_CONFIG.verifyButtonLabel),
     verifyAccentColor: trimField(body.verifyAccentColor),
     verifyImageUrl: uploadedImageUrl(files, "verifyImageFile", body.verifyImageUrl),
     welcomeChannelId: keepExistingWhenBlank(body.welcomeChannelId, existingConfig.welcomeChannelId),
-    welcomeTitle: englishText(trimField(body.welcomeTitle)),
-    welcomeMessage: englishText(trimField(body.welcomeMessage)),
+    welcomeTitle: englishBotText(trimField(body.welcomeTitle), DEFAULT_CONFIG.welcomeTitle),
+    welcomeMessage: englishBotText(trimField(body.welcomeMessage), DEFAULT_CONFIG.welcomeMessage),
     welcomeColor: trimField(body.welcomeColor),
     welcomeImageUrl: premium ? uploadedImageUrl(files, "welcomeImageFile", body.welcomeImageUrl) : "",
     editBattlePanelChannelId: keepExistingWhenBlank(body.editBattlePanelChannelId, existingConfig.editBattlePanelChannelId),
-    privateChatPanelTitle: premium ? englishText(trimField(body.privateChatPanelTitle)).slice(0, 256) : DEFAULT_CONFIG.privateChatPanelTitle,
-    privateChatPanelDescription: premium ? englishText(trimField(body.privateChatPanelDescription)).slice(0, 4096) : DEFAULT_CONFIG.privateChatPanelDescription,
+    privateChatPanelTitle: premium ? englishBotText(trimField(body.privateChatPanelTitle), DEFAULT_CONFIG.privateChatPanelTitle).slice(0, 256) : DEFAULT_CONFIG.privateChatPanelTitle,
+    privateChatPanelDescription: premium ? englishBotText(trimField(body.privateChatPanelDescription), DEFAULT_CONFIG.privateChatPanelDescription).slice(0, 4096) : DEFAULT_CONFIG.privateChatPanelDescription,
     privateChatCloseCommand: (() => {
       const command = trimField(body.privateChatCloseCommand || existingConfig.privateChatCloseCommand || DEFAULT_CONFIG.privateChatCloseCommand)
         .replace(/^!+/, "")
         .toLowerCase();
-      return premium && /^[\p{L}\p{N}_-]{1,32}$/u.test(command)
+      return premium && /^[a-z0-9_-]{1,32}$/i.test(command)
         ? command
-        : (existingConfig.privateChatCloseCommand || DEFAULT_CONFIG.privateChatCloseCommand);
+        : DEFAULT_CONFIG.privateChatCloseCommand;
     })(),
+    privateChatResultsChannelId: premium ? trimField(body.privateChatResultsChannelId) : "",
     privateChatPanelColor: premium ? trimField(body.privateChatPanelColor) : DEFAULT_CONFIG.privateChatPanelColor,
-    privateChatButtonLabel: premium ? englishText(trimField(body.privateChatButtonLabel)).slice(0, 80) : DEFAULT_CONFIG.privateChatButtonLabel,
+    privateChatButtonLabel: premium ? englishBotText(trimField(body.privateChatButtonLabel), DEFAULT_CONFIG.privateChatButtonLabel).slice(0, 80) : DEFAULT_CONFIG.privateChatButtonLabel,
     privateChatButtonStyle: premium && ["primary", "secondary", "success", "danger"].includes(body.privateChatButtonStyle)
       ? body.privateChatButtonStyle
       : DEFAULT_CONFIG.privateChatButtonStyle,
-    privateChatRandomButtonLabel: premium ? englishText(trimField(body.privateChatRandomButtonLabel)).slice(0, 80) : DEFAULT_CONFIG.privateChatRandomButtonLabel,
+    privateChatRandomButtonLabel: premium ? englishBotText(trimField(body.privateChatRandomButtonLabel), DEFAULT_CONFIG.privateChatRandomButtonLabel).slice(0, 80) : DEFAULT_CONFIG.privateChatRandomButtonLabel,
     privateChatRandomButtonStyle: premium && ["primary", "secondary", "success", "danger"].includes(body.privateChatRandomButtonStyle)
       ? body.privateChatRandomButtonStyle
       : DEFAULT_CONFIG.privateChatRandomButtonStyle,
-    privateChatInvitationsButtonLabel: premium ? englishText(trimField(body.privateChatInvitationsButtonLabel)).slice(0, 80) : DEFAULT_CONFIG.privateChatInvitationsButtonLabel,
+    privateChatInvitationsButtonLabel: premium ? englishBotText(trimField(body.privateChatInvitationsButtonLabel), DEFAULT_CONFIG.privateChatInvitationsButtonLabel).slice(0, 80) : DEFAULT_CONFIG.privateChatInvitationsButtonLabel,
     privateChatPanelImageUrl: premium ? uploadedImageUrl(files, "privateChatPanelImageFile", body.privateChatPanelImageUrl) : "",
     giveawayChannelId: keepExistingWhenBlank(body.giveawayChannelId, existingConfig.giveawayChannelId),
-    giveawayPrize: englishText(trimField(body.giveawayPrize)),
-    giveawayDescription: englishText(trimField(body.giveawayDescription)),
+    giveawayPrize: englishBotText(trimField(body.giveawayPrize), DEFAULT_CONFIG.giveawayPrize),
+    giveawayDescription: englishBotText(trimField(body.giveawayDescription), DEFAULT_CONFIG.giveawayDescription),
     giveawayWinnerCount: Math.max(1, Number(body.giveawayWinnerCount || 1)),
     giveawayDurationMinutes: Math.max(1, Number(body.giveawayDurationMinutes || 60)),
     giveawayImageUrl: uploadedImageUrl(files, "giveawayImageFile", body.giveawayImageUrl),
     moderationLogChannelId: keepExistingWhenBlank(body.moderationLogChannelId, existingConfig.moderationLogChannelId),
     blockedWords: trimField(body.blockedWords).split(/[\n,]+/).map((word) => word.trim()).filter(Boolean).slice(0, premium ? undefined : FREE_BLOCKED_WORD_LIMIT),
-    blockedWordsMessage: englishText(trimField(body.blockedWordsMessage)),
+    blockedWordsMessage: englishBotText(trimField(body.blockedWordsMessage), DEFAULT_CONFIG.blockedWordsMessage),
     antiSpamMaxMessages: Math.max(2, Number(body.antiSpamMaxMessages || 5)),
     antiSpamWindowSeconds: Math.max(2, Number(body.antiSpamWindowSeconds || 6)),
-    antiSpamMessage: englishText(trimField(body.antiSpamMessage)),
+    antiSpamMessage: englishBotText(trimField(body.antiSpamMessage), DEFAULT_CONFIG.antiSpamMessage),
   };
 
   return applyPlanLimits(guildId, config);
@@ -519,10 +525,10 @@ function parseTicketTypes(body) {
 
   const ticketTypes = labels.map((label, index) => ({
     id: slugForConfig(ids[index] || label || `ticket-${index + 1}`, `ticket-${index + 1}`),
-    buttonLabel: englishText(String(label || "").trim()),
+    buttonLabel: englishBotText(String(label || "").trim()),
     channelPrefix: slugForConfig(prefixes[index] || label || `ticket-${index + 1}`, "ticket"),
-    embedTitle: englishText(String(titles[index] || label || "New ticket").trim()),
-    intro: englishText(String(intros[index] || "Write what you need help with. Staff will respond as soon as possible.").trim()),
+    embedTitle: englishBotText(String(titles[index] || label || "New ticket").trim(), "New ticket"),
+    intro: englishBotText(String(intros[index] || "Write what you need help with. Staff will respond as soon as possible.").trim(), "Write what you need help with. Staff will respond as soon as possible."),
     buttonStyle: ["primary", "secondary", "success", "danger"].includes(buttonStyles[index])
       ? buttonStyles[index]
       : "primary",
@@ -1278,6 +1284,8 @@ app.get("/guild/:guildId", requireAuth, requireGuildAdmin, async (req, res) => {
 
   const categoryOptions = getCategoryOptions(guild);
   const textChannelOptions = getTextChannelOptions(guild);
+  const battlePollChannelOptions = textChannelOptions.filter((option) =>
+    guild.channels.cache.get(option.id)?.type === ChannelType.GuildText);
   const roleOptions = getRoleOptions(guild);
   const endedGiveaways = premium ? Object.values(readGiveaways())
     .filter((giveaway) => giveaway.guildId === guildId && giveaway.ended)
@@ -1317,13 +1325,8 @@ app.get("/guild/:guildId", requireAuth, requireGuildAdmin, async (req, res) => {
             <p class="home-subtitle">Manage your server through the Bread Bot dashboard. Use the side sections to configure tickets, verification, Welcome, and the rest of the systems clearly.</p>
             <p class="muted">Current plan: <strong>${premium ? "Premium" : "Free"}</strong></p>
             <div class="card">
-              <h2>Bot language</h2>
-              <p class="muted">Choose the language for the bot's replies, ticket messages, buttons, and system notices in this server.</p>
-              <p class="muted">Custom text you enter in message fields stays as you wrote it.</p>
-              ${select("botLanguage", [
-                { id: "he", label: "עברית" },
-                { id: "en", label: "English" },
-              ], config.botLanguage || "he", "Choose a language")}
+              <h2>Bot replies</h2>
+              <p class="muted">Bot messages are always in English. Hebrew custom message text uses the English default instead.</p>
             </div>
             <p class="muted">Debug: Guild ID <strong>${escapeHtml(guildId)}</strong> | Premium <strong>${premium ? "true" : "false"}</strong> | Private Chat <strong>${config.features.editBattles ? "true" : "false"}</strong> | Giveaways <strong>${config.features.giveaways ? "true" : "false"}</strong></p>
             <div class="stat-grid">
@@ -1546,6 +1549,9 @@ app.get("/guild/:guildId", requireAuth, requireGuildAdmin, async (req, res) => {
             <label>מילת סגירה לצ׳אט הפרטי (בלי סימן !)</label>
             ${textInput("privateChatCloseCommand", config.privateChatCloseCommand, "done")}
             <p class="muted">הבוט יסגור את החדר רק אחרי ששני המשתמשים יכתבו ! ואחריו את אותה מילה. לדוגמה: !done</p>
+            <label>החדר שבו יפורסם סקר התוצאות</label>
+            ${select("privateChatResultsChannelId", battlePollChannelOptions, config.privateChatResultsChannelId, "בחר חדר לסקר הקרב")}
+            <p class="muted">לאחר ששני המשתתפים יבחרו סרטונים שונים, הבוט יפרסם כאן הצבעה על מי ניצח. לבוט נדרשות בחדר הרשאות Send Messages ו־Send Polls.</p>
             <label>צבע ההודעה</label>
             ${colorInput("privateChatPanelColor", config.privateChatPanelColor)}
             <label>טקסט הכפתור</label>
